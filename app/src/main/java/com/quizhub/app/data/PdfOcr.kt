@@ -28,7 +28,7 @@ object PdfOcr {
     private val MAX_IN_FLIGHT = WORKERS + 1
 
     /** 答案页的第二轮倍率：小字更清楚 */
-    private val ANSWER_SCALES = floatArrayOf(2.6f, 3.2f)
+    private val ANSWER_SCALES = floatArrayOf(2.6f, 3.2f, 4.0f)
 
     class Result(
         val pages: List<String>,
