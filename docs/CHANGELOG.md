@@ -317,3 +317,36 @@
 | 言语理解（N=10） | 60 组不变（本来就是 10 题一组，不会重复套后缀） |
 | 资料分析（N=10） | 30 组不变 |
 | 分组方式三档 | 导入预览页可切换，切「固定题数」仍按原逻辑整本重排 |
+
+---
+
+## v1.1.0-test8 — 电脑端 OCR → 题库 JSON（tools/desktop-ocr）
+
+### 新增工具
+`tools/desktop-ocr/`：在电脑上把矢量/扫描 PDF 转成题库 JSON，格式与内置 `seed_bank.json` 一致，手机「题库 → ＋ → 题库文件」直接导入。
+
+```
+PDF ─ Windows.Data.Pdf 渲染 ─ Windows.Media.Ocr(zh-Hans-CN) ─ 分页文本
+    ─ 与 App 同一套 Parser/PdfBook（quizhub-booktool.jar）─ 题库 JSON
+```
+
+- `ocr-pages.ps1`：逐页渲染 + OCR，按 y 聚行、行内按 x 排序，输出 `===PAGE===` 分页文本
+- `quizhub-booktool.jar`（1.8 MB，内置 Kotlin 标准库）：复用 App 的 Parser / PdfBook，产出 `title + sourcePages + groups[].questions[]`
+- `ocr2json.ps1`：一条命令跑完两步，默认 JSON 输出到 PDF 同目录
+- 产物自检：题量与答案表字母数对不上、或出现不是 10 题的组时，直接打印警告
+
+### 解析器顺带修的两处
+- 答案区连字符：OCR 常把 `1-5` 认成 `1一5`，答案区间识别现在容忍「一」
+- 书里真的印了「第一组 / 第二组」小标题时，组名用「场次·第X组」（如 `资料分析高分训练第一场·第一组`），不再只剩「第一组」
+- `OutlineEntry` 从 `PdfText` 抽到 `Models`：桌面 jar 不再依赖 pdfbook / android 类
+
+### 验证（v1.1.0-test8）
+| 项目 | 结果 |
+| --- | --- |
+| 资料分析300题（105 页，Windows OCR） | 30 组 / **296 题** / 296 有答案 / 0 待修正（JSON 口径） |
+| 答案表 | 300 个字母 → 工具提示「题量与字母数不一致，答案可能错位」 |
+| 导入 App | 「题库 → ＋ → 题库文件」导入成功：30 组 / 296 题；App 二次校验后有 11 题因选项没认全标「待修正」 |
+| 对照：同一本书手机端 OCR | 30 组 / 300 题 / 答案 293 / 待修正 0 |
+
+> 结论：电脑端工具链路已通，但 Windows OCR 在这本书上比手机端 ML Kit 少认 4 个题号、选项也更容易漏；
+> 需要高保真的书仍建议手机端导入，电脑端适合批量预处理和文字型 PDF。

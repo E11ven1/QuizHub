@@ -1,4 +1,4 @@
-﻿package com.quizhub.app.data
+package com.quizhub.app.data
 
 import android.content.Context
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
@@ -21,7 +21,7 @@ object PdfText {
         Exception("这个 PDF 没有文字层（前两页只有 $chars 个字符）")
 
     /** 目录条目：标题 + 起始页（0 起）。 */
-    data class OutlineEntry(val title: String, val pageIndex: Int)
+
 
     fun init(ctx: Context) {
         PDFBoxResourceLoader.init(ctx.applicationContext)

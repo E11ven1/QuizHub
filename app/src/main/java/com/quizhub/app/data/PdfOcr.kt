@@ -1,4 +1,4 @@
-﻿package com.quizhub.app.data
+package com.quizhub.app.data
 
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -31,7 +31,7 @@ object PdfOcr {
 
     class Result(
         val pages: List<String>,
-        val outline: List<PdfText.OutlineEntry>,
+        val outline: List<OutlineEntry>,
         /** 每页的 OCR 行（含坐标），用于给图形题裁选项区域 */
         val pageLines: List<List<Ocr.Line>> = emptyList(),
         /** 每页渲染倍率（bitmap 宽 / PDF 页宽） */

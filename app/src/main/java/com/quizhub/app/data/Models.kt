@@ -165,3 +165,6 @@ data class ImportResult(
     val groupCount: Int,
     val needsFix: Int
 )
+
+/** PDF 书签条目（从 PdfText 里解耦：桌面工具只依赖这个类型，不需要 pdfbox）。 */
+data class OutlineEntry(val title: String, val pageIndex: Int)

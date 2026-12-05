@@ -46,7 +46,7 @@ object PdfBook {
 
     fun build(
         pages: List<String>,
-        outline: List<PdfText.OutlineEntry>,
+        outline: List<OutlineEntry>,
         padOptions: Boolean = false
     ): Result {
         val clean = pages.map { TextCleaner.clean(it) }
@@ -127,7 +127,7 @@ object PdfBook {
      */
     private fun groupsFromOutline(
         pages: List<String>,
-        outline: List<PdfText.OutlineEntry>,
+        outline: List<OutlineEntry>,
         answerStart: Int
     ): List<ParsedGroup> {
         if (outline.size < 2) return emptyList()
@@ -298,6 +298,8 @@ object PdfBook {
         tocEnd: Int = 0
     ): List<ParsedGroup> {
         val autoName = Regex("""^第 \d+ 组$""")
+        // 书里真的印了「第一组 / 第二组」小标题时，组名直接用它，前面补场次
+        val realGroup = Regex("""^第[一二三四五六七八九十百\d]{1,3}组$""")
         val runHead = Regex("""第([一二三四五六七八九十百\d]{1,3})([场组])""")
         // 每页的页眉候选（去掉行首 `|`、`L` 这类 OCR 噪点）
         val pageHead = pages.map { p ->
@@ -350,10 +352,12 @@ object PdfBook {
         }
         val plain = pages.map { it.replace(Regex("""\s"""), "") }
         val headers = arrayOfNulls<String>(groups.size)
+        val explicit = BooleanArray(groups.size)
         // 题目按顺序排，页码只会往后走：从上一组的页码开始找，避免同文不同页时匹配错
         var cursor = 0
         for ((gi, g) in groups.withIndex()) {
-            if (!autoName.matches(g.name)) continue
+            val isRealGroup = realGroup.matches(g.name)
+            if (!autoName.matches(g.name) && !isRealGroup) continue
             val first = g.questions.firstOrNull() ?: continue
             val probe = first.stem.replace(Regex("""\s"""), "").take(10)
             if (probe.length < 6) continue
@@ -378,6 +382,7 @@ object PdfBook {
             val key = sectionKey(head)
             headers[gi] = (key?.let { bestName[it] ?: tocName[it] })
                 ?: ("第" + num + m.groupValues[2])
+            explicit[gi] = isRealGroup
         }
         // 场次必须单调递增；边界页的页眉容易被上一场/下一场带偏，多出来的那组还给前一场
         val order = headers.filterNotNull().distinct()
@@ -397,11 +402,12 @@ object PdfBook {
                 }
             }
         }
-        // 同一场次下有多组时补 一 / 二
+        // 同一场次下有多组时补 一 / 二；书里本来就印了「第X组」的，直接用「场·组」
         val seen = HashMap<String, Int>()
         val total = headers.filterNotNull().groupingBy { it }.eachCount()
         return groups.mapIndexed { gi, g ->
             val base = headers[gi] ?: return@mapIndexed g
+            if (explicit[gi]) return@mapIndexed g.copy(name = base + "·" + g.name)
             val n = total.getValue(base)
             if (n <= 1) return@mapIndexed g.copy(name = base)
             val idx = (seen[base] ?: 0) + 1
@@ -442,7 +448,7 @@ object PdfBook {
     private fun countAnswerPatterns(text: String): Int {
         val t = normalizeDashText(text)
         var n = 0
-        n += Regex("""\d{1,3}\s*[-~至]\s*\d{1,3}\s*[:：;；]?\s*[A-H]{2,30}""").findAll(t).count()
+        n += Regex("""\d{1,3}\s*[-~至一]\s*\d{1,3}\s*[:：;；]?\s*[A-H]{2,30}""").findAll(t).count()
         n += Regex("""[(（]\d{1,3}[)）]\s*[A-H](?![A-Za-z])""").findAll(t).count()
         n += Regex("""(?<![\dA-Za-z])\d{1,3}\s*[.、：:]\s*[A-H](?![A-Za-z])""").findAll(t).count()
         return n
@@ -619,7 +625,7 @@ object PdfBook {
         val text = normalizeDashText(pages.subList(start, pages.size).joinToString("\n"))
         val map = HashMap<Int, Int>()
 
-        Regex("""(\d{1,3})\s*[-~至]\s*(\d{1,3})\s*[:：;；]?\s*([A-H][A-H\s]{1,40})""")
+        Regex("""(\d{1,3})\s*[-~至一]\s*(\d{1,3})\s*[:：;；]?\s*([A-H][A-H\s]{1,40})""")
             .findAll(text).forEach { m ->
                 val from = m.groupValues[1].toIntOrNull() ?: return@forEach
                 val to = m.groupValues[2].toIntOrNull() ?: return@forEach
