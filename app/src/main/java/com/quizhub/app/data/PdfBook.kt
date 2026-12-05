@@ -301,7 +301,9 @@ object PdfBook {
                 val name = line.replace(Regex("""[.．·…\s]+\d{1,3}\s*$"""), "")
                     .replace(Regex("""^[^\u4e00-\u9fffA-Za-z0-9]+"""), "")
                     .trim()
-                if (name.length in 3..30) out.add(name)
+                if (name.length !in 3..18) continue
+                if (name.contains(Regex("""[，。；：、,;:！？]"""))) continue
+                out.add(name)
             }
         }
         // 去重保序
@@ -330,8 +332,11 @@ object PdfBook {
                 else -> tocTitles[(gi.toLong() * tocTitles.size / groups.size).toInt().coerceIn(0, tocTitles.size - 1)]
             }
             val n = counters.merge(title, 1, Int::plus) ?: 1
+            val tooMany = perSection > 6 || (perSection == 0 && groups.size / tocTitles.size > 6)
+            if (tooMany) return@mapIndexed g.copy(name = "第 " + gi + " 组")
             val suffix = if (perSection > 1 || groups.size != tocTitles.size) "·第" + chineseNum(n) + "组" else ""
-            g.copy(name = title.trimEnd('·', ' ') + suffix)
+            val clean = title.trimEnd('·', ' ', ',', '，', '、', ';', '；')
+            g.copy(name = clean + suffix)
         }
     }
 

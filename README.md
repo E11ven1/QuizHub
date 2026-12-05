@@ -4,7 +4,7 @@
   <img alt="Platform" src="https://img.shields.io/badge/Platform-Android%2024%2B-3ddc84">
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.0.21-7f52ff">
   <img alt="License" src="https://img.shields.io/badge/License-MIT-blue">
-  <img alt="Version" src="https://img.shields.io/badge/Version-1.1.0--test23-orange">
+  <img alt="Version" src="https://img.shields.io/badge/Version-1.1.0--test24-orange">
   <a href="https://github.com/E11ven1/QuizHub"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-E11ven1%2FQuizHub-181717"></a>
 </p>
 
@@ -107,7 +107,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 - 渲染和识别用 Windows 自带的 `Windows.Data.Pdf` + `Windows.Media.Ocr`（中文语言包），不需要 Python / Tesseract
 - 解析用的是 App 里同一套 `Parser` / `PdfBook`（打成 `quizhub-booktool.jar`），分组、题号容错、答案回填与手机端一致
 - 产出的 JSON 与内置 `seed_bank.json` 同格式，手机「题库 → ＋ → 题库文件」直接导入
-- 详见 [tools/desktop-ocr/README.md](tools/desktop-ocr/README.md)；识别踩过的坑见 [docs/OCR-ISSUES.md](docs/OCR-ISSUES.md)；导入诊断格式见 [docs/DIAGNOSTIC.md](docs/DIAGNOSTIC.md)；多本书的回归基线见 [corpus/](tools/desktop-ocr/corpus/README.md)
+- 详见 [tools/desktop-ocr/README.md](tools/desktop-ocr/README.md)；识别踩过的坑见 [docs/OCR-ISSUES.md](docs/OCR-ISSUES.md)；导入诊断格式见 [docs/DIAGNOSTIC.md](docs/DIAGNOSTIC.md)；通用识别方法见 [docs/OCR-METHOD.md](docs/OCR-METHOD.md)；多本书的回归基线见 [corpus/](tools/desktop-ocr/corpus/README.md)
 
 ---
 

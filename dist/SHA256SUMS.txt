@@ -22,3 +22,4 @@ eb9f34d29bbdb3c0c3e0a2c03871c7c87af42e001d857a68eec416f5fdad293d  quizhub-1.1.0-
 cdaed0d04d6f937d15e2b3233f6e46c05e5312c24fa9d313b9d99c9a42b1b28e  quizhub-1.1.0-test21-release.apk
 e5dd041a2d0bd78271d55fbbc12799daff447d56bdb953c6be8208ba6b82cebe  quizhub-1.1.0-test22-release.apk
 c4c8e4594fda588212c2924211c5ca2a677dd20dc82f8c67a9be773127aa5db8  quizhub-1.1.0-test23-release.apk
+f2283faaef908836c10b504dc184e39d48c5ee2ccce23821d49e758b4cdedbe1  quizhub-1.1.0-test24-release.apk
