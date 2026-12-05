@@ -78,8 +78,30 @@ object PdfBook {
                 if (auto.matches(g.name)) g.copy(name = tocTitles[i]) else g
             }
         }
+        // 讲义类书籍：优先按「目录分节」重建（每节 1..n 题，标题来自目录）
+        run {
+            val auto = Regex("""^(未分组|第 \d+ 组)(·\d+)?$""")
+            val autoRatio = groups.count { auto.matches(it.name) }.toDouble() / groups.size
+            if (autoRatio >= 0.6) {
+                val entries = parseTocEntries(pages, tocEnd)
+                val byToc = groupsFromTocSections(clean, entries, tocEnd, answerStart)
+                if (byToc.size >= 2 && byToc.sumOf { it.questions.size } >= groups.sumOf { it.questions.size } * 0.8) {
+                    groups = byToc
+                }
+            }
+        }
         // 讲义类书籍：页面顶部就是节标题，按首现顺序给自动编号的组改名
         groups = nameGroupsFromHeaders(groups, pages, tocEnd)
+        // 目录条目数与组数一致：直接按目录顺序命名（标题可能被 OCR 截断，但顺序可靠）
+        val entries2 = parseTocEntries(pages, tocEnd)
+        if (entries2.size == groups.size && groups.size >= 2) {
+            val auto2 = Regex("""^(未分组|第 \d+ 组)(·\d+)?$""")
+            if (groups.all { auto2.matches(it.name) }) {
+                groups = groups.mapIndexed { i, g ->
+                    g.copy(name = entries2[i].title.trimEnd('·', '．', '.', '（', '('))
+                }
+            }
+        }
         // 还剩下的（未分组·N / 第 N 组），用目录名按顺序兜底命名
         groups = nameGroupsFromToc(groups, tocTitles)
 
@@ -315,6 +337,82 @@ object PdfBook {
             }.joinToString("\n")
         }
     }
+    /** 目录条目：标题 + 起始页（页码） */
+    private class TocEntry(val title: String, val page: Int)
+
+    /**
+     * 解析目录：收「标题……页码」行；页码用于确定每节的起止页。
+     * 标题即使被 OCR 认花也没关系，只取前 8 个字做基名匹配。
+     */
+    private fun parseTocEntries(pages: List<String>, tocEnd: Int): List<TocEntry> {
+        val out = ArrayList<TocEntry>()
+        val limit = if (tocEnd > 0) minOf(tocEnd, pages.size) else minOf(4, pages.size)
+        val lineRe = Regex("""^(.{3,28}?)[.．·…\s]{1,}(\d{1,3})\s*$""")
+        for (i in 0 until limit) {
+            for (raw in pages[i].split("\n")) {
+                val line = TextCleaner.stripLeadingJunk(raw).trim()
+                if (line.length !in 4..40) continue
+                val m = lineRe.find(line) ?: continue
+                val title = m.groupValues[1]
+                    .replace(Regex("""^[^\u4e00-\u9fffA-Za-z0-9]+"""), "")
+                    .trim()
+                val page = m.groupValues[2].toIntOrNull() ?: continue
+                if (title.length < 3 || page <= 0) continue
+                if (title.contains("答案")) continue
+                out.add(TocEntry(title, page))
+            }
+        }
+        return out
+    }
+
+    /**
+     * 按目录分节：每节从「目录里该节标题在正文首次出现的那一页」开始，
+     * 到下一节标题出现前结束；整节文本一起解析，跨页题自然接上。
+     * 返回空表示这本书没有可用的目录标题。
+     */
+    private fun groupsFromTocSections(
+        pages: List<String>,
+        entries: List<TocEntry>,
+        tocEnd: Int,
+        answerStart: Int
+    ): List<ParsedGroup> {
+        if (entries.size < 2) return emptyList()
+        val bases = entries.map { TextCleaner.normalizeTitle(it.title).take(8) }
+        // 每页顶部 3 行里找基名，确定节的起始页
+        val starts = IntArray(entries.size) { -1 }
+        var baseCursor = 0
+        for (pi in tocEnd until minOf(answerStart, pages.size)) {
+            val lines = pages[pi].split("\n").map { TextCleaner.normalizeTitle(it) }.take(4)
+            for (bi in baseCursor until entries.size) {
+                val key = bases[bi]
+                if (key.length >= 4 && lines.any { it.contains(key) }) {
+                    if (starts[bi] < 0) starts[bi] = pi
+                    // 同一基名可能出现多次（（一）（二）…），按出现顺序分配给不同条目
+                    baseCursor = bi + 1
+                    break
+                }
+            }
+        }
+        val found = starts.count { it >= 0 }
+        if (found < 2) return emptyList()
+
+        val out = ArrayList<ParsedGroup>()
+        for (i in entries.indices) {
+            val from = starts[i]
+            if (from < 0) continue
+            val to = (i + 1 until entries.size).map { starts[it] }.firstOrNull { it > from } ?: minOf(answerStart, pages.size)
+            val text = (from until to).joinToString("\n") { pages[it] }
+            val parsed = try {
+                Parser.parse(text)
+            } catch (e: Exception) {
+                continue
+            }
+            val flat = parsed.groups.flatMap { it.questions }
+            if (flat.isEmpty()) continue
+            out.add(ParsedGroup(entries[i].title, flat))
+        }
+        return out
+    }
     /**
      * 通用「页眉标题」分组命名（讲义类）：
      * 每页顶部不是节标题就是书名；书名出现频率极高，先按频率剔掉，
@@ -355,6 +453,23 @@ object PdfBook {
                 !b.contains(Regex("""[。，；：？！,;:?]"""))
 
         val auto = Regex("""^(未分组|第 \d+ 组)(·\d+)?$""")
+        // 页数对得上就直接按出现顺序命名，不再依赖题干定位
+        val sectionHeads = pageCands.map { cands ->
+            cands.firstOrNull { l -> isTitle(l.substringBefore("（").substringBefore("(").trim()) }
+        }
+        val ordered = ArrayList<String>()
+        val baseCount = HashMap<String, Int>()
+        for (h in sectionHeads) {
+            if (h == null) continue
+            val base = h.substringBefore("（").substringBefore("(").trim()
+            val n = (baseCount[base] ?: 0) + 1
+            baseCount[base] = n
+            ordered.add(base + "（" + chineseNum(n) + "）")
+        }
+        if (ordered.size == groups.size && groups.all { auto.matches(it.name) }) {
+            return groups.mapIndexed { i, g -> g.copy(name = ordered[i]) }
+        }
+
         val counts = HashMap<String, Int>()
         var cursor = 0
         return groups.map { g ->
