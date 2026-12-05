@@ -1,4 +1,4 @@
-﻿package com.quizhub.app.ui
+package com.quizhub.app.ui
 
 import android.content.Context
 import android.content.res.ColorStateList
@@ -84,10 +84,10 @@ object Ui {
 
     fun card(ctx: Context, padding: Int = 16, onClick: (() -> Unit)? = null): MaterialCardView {
         val card = MaterialCardView(ctx)
-        card.radius = ctx.dp(20f).toFloat()
+        card.radius = ctx.dp(16f).toFloat()
         card.cardElevation = 0f
-        card.strokeWidth = ctx.dp(1f)
-        card.strokeColor = C.border(ctx)
+        // 方案 A：纸感留白——卡片纯白、不描边不投影，靠背景色差和留白分层
+        card.strokeWidth = 0
         card.setCardBackgroundColor(C.surface(ctx))
         card.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -254,8 +254,8 @@ object Ui {
 
     fun sectionHeader(ctx: Context, title: String, actionLabel: String? = null, onAction: (() -> Unit)? = null): LinearLayout {
         val row = row(ctx)
-        row.setPadding(0, ctx.dp(12f), 0, ctx.dp(8f))
-        val tv = text(ctx, title, 15.5f, C.text(ctx), true)
+        row.setPadding(0, ctx.dp(24f), 0, ctx.dp(8f))
+        val tv = text(ctx, title, 16f, C.text(ctx), true)
         row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         if (actionLabel != null) {
             if (onAction != null) {
@@ -282,7 +282,7 @@ object Ui {
 
     class ScrollPane(val scroll: ScrollView, val body: LinearLayout)
 
-    fun scrollPane(ctx: Context, paddingH: Int = 16): ScrollPane {
+    fun scrollPane(ctx: Context, paddingH: Int = 20): ScrollPane {
         val scroll = ScrollView(ctx)
         scroll.isFillViewport = true
         scroll.clipToPadding = false

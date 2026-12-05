@@ -21,6 +21,11 @@ class BarChartView(ctx: Context) : View(ctx) {
         textSize = context.dp(10f).toFloat()
         textAlign = Paint.Align.CENTER
     }
+    private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = C.text2(context)
+        textSize = context.dp(9.5f).toFloat()
+        textAlign = Paint.Align.CENTER
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val h = context.dp(120f)
@@ -34,17 +39,23 @@ class BarChartView(ctx: Context) : View(ctx) {
         val gap = context.dp(8f).toFloat()
         val barWidth = ((width - gap * (count + 1)) / count).coerceAtLeast(context.dp(6f).toFloat())
         val labelH = context.dp(16f).toFloat()
+        val topPad = context.dp(16f).toFloat()
         val chartBottom = height - labelH
+        val usable = (chartBottom - topPad).coerceAtLeast(context.dp(10f).toFloat())
         val max = values.maxOrNull()?.coerceAtLeast(1) ?: 1
 
         for (i in 0 until count) {
             val left = gap + i * (barWidth + gap)
             val value = values[i]
             val barH = if (value == 0) context.dp(3f).toFloat()
-            else (chartBottom * value.toFloat() / max).coerceAtLeast(context.dp(6f).toFloat())
+            else (usable * value.toFloat() / max).coerceAtLeast(context.dp(6f).toFloat())
             val top = chartBottom - barH
             val rect = RectF(left, top, left + barWidth, chartBottom)
-            canvas.drawRoundRect(rect, barWidth / 2, barWidth / 2, if (value == 0) emptyPaint else barPaint)
+            val radius = minOf(barWidth / 2, context.dp(6f).toFloat())
+            canvas.drawRoundRect(rect, radius, radius, if (value == 0) emptyPaint else barPaint)
+            if (value > 0) {
+                canvas.drawText("$value", rect.centerX(), top - context.dp(4f), valuePaint)
+            }
             if (i < labels.size) {
                 canvas.drawText(labels[i], left + barWidth / 2, (height - context.dp(3f)).toFloat(), textPaint)
             }

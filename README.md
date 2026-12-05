@@ -4,7 +4,7 @@
   <img alt="Platform" src="https://img.shields.io/badge/Platform-Android%2024%2B-3ddc84">
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.0.21-7f52ff">
   <img alt="License" src="https://img.shields.io/badge/License-MIT-blue">
-  <img alt="Version" src="https://img.shields.io/badge/Version-1.1.0--test11-orange">
+  <img alt="Version" src="https://img.shields.io/badge/Version-1.1.0--test12-orange">
   <a href="https://github.com/E11ven1/QuizHub"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-E11ven1%2FQuizHub-181717"></a>
 </p>
 

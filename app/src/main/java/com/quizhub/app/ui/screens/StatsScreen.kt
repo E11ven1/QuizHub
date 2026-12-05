@@ -59,7 +59,7 @@ class StatsScreen(nav: Nav) : Screen(nav) {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = ctx.dp(12f) }
         val cb = card.getChildAt(0) as LinearLayout
-        val percent = Ui.text(ctx, Stats.percent(summary.accuracy), 46f, C.primary(ctx), true)
+        val percent = Ui.text(ctx, Stats.percent(summary.accuracy), 44f, C.primary(ctx), true)
         percent.gravity = Gravity.CENTER
         cb.addView(percent)
         val label = Ui.text(ctx, "总正确率", 12f, C.text2(ctx))

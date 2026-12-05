@@ -1,4 +1,4 @@
-﻿package com.quizhub.app.ui.screens
+package com.quizhub.app.ui.screens
 
 import android.content.Context
 import android.graphics.Color
@@ -149,7 +149,7 @@ class HomeScreen(nav: Nav) : Screen(nav) {
 
     private fun continueCard(ctx: Context, session: com.quizhub.app.data.Session): View {
         val card = Ui.card(ctx, 16) { nav.push(QuizScreen(nav, session.id)) }
-        card.setCardBackgroundColor(C.primary(ctx))
+        card.setCardBackgroundColor(C.primarySoft(ctx))
         card.strokeWidth = 0
         val body = card.getChildAt(0) as LinearLayout
 
@@ -157,12 +157,12 @@ class HomeScreen(nav: Nav) : Screen(nav) {
         val left = Ui.column(ctx)
         val book = Model.bookTitle(session.bookId)
         val groups = if (session.groupId > 0) Model.getGroup(session.groupId)?.name ?: "" else "整本练习"
-        left.addView(Ui.text(ctx, "继续上次练习", 12f, Color.parseColor("#D9CCFF"), true))
+        left.addView(Ui.text(ctx, "继续上次练习", 12f, C.primary(ctx), true))
         left.addView(
-            Ui.text(ctx, book, 16f, Color.WHITE, true).apply { setPadding(0, ctx.dp(4f), 0, 0) }
+            Ui.text(ctx, book, 16.5f, C.text(ctx), true).apply { setPadding(0, ctx.dp(4f), 0, 0) }
         )
         left.addView(
-            Ui.text(ctx, groups, 12f, Color.parseColor("#D9CCFF")).apply { setPadding(0, ctx.dp(4f), 0, 0) }
+            Ui.text(ctx, groups, 12f, C.text2(ctx)).apply { setPadding(0, ctx.dp(4f), 0, 0) }
         )
         row.addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
@@ -170,8 +170,8 @@ class HomeScreen(nav: Nav) : Screen(nav) {
         val answered = Model.sessionAttempts(session.id).size
         val right = Ui.column(ctx)
         right.gravity = Gravity.END
-        right.addView(Ui.text(ctx, "已答 $answered/$count", 13f, Color.WHITE, true))
-        val go = Ui.text(ctx, "继续 ›", 12f, Color.parseColor("#D9CCFF"))
+        right.addView(Ui.text(ctx, "已答 $answered/$count", 13f, C.primary(ctx), true))
+        val go = Ui.text(ctx, "继续 ›", 12f, C.text2(ctx))
         go.setPadding(0, ctx.dp(6f), 0, 0)
         go.gravity = Gravity.END
         right.addView(go)
