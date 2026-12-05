@@ -406,8 +406,14 @@ class ImportScreen(nav: Nav) : Screen(nav) {
                     file,
                     { done, total ->
                         nav.host.runOnUiThread {
+                            // total 里除了正文页，还含「答案页复核」（每页多识别 3 遍），
+                            // 直接当页数显示会显得比 PDF 页数多，所以拆开说清楚
+                            bar.max = total
                             bar.progress = done
-                            label.text = "已识别 $done/$total 页"
+                            label.text = when {
+                                done <= pages -> "已识别 $done/$pages 页"
+                                else -> "正文 $pages 页已识别完，正在复核答案页（${done - pages}/${total - pages}）"
+                            }
                         }
                     },
                     { cancelled }

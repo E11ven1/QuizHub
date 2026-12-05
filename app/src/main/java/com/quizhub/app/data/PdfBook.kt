@@ -352,6 +352,8 @@ object PdfBook {
         tocEnd: Int = 0
     ): List<ParsedGroup> {
         val autoName = Regex("""^第 \d+ 组$""")
+        // splitOversizedGroups 拆出来的组名（未分组·3 / 第 2 组·3）也要按页眉重新命名
+        val autoSplit = Regex("""^(未分组|第 \d+ 组)·\d+$""")
         // 书里真的印了「第一组 / 第二组」小标题时，组名直接用它，前面补场次
         val realGroup = Regex("""^第[一二三四五六七八九十百\d]{1,3}组$""")
         val runHead = Regex("""第([一二三四五六七八九十百\d]{1,3})([场组])""")
@@ -414,8 +416,8 @@ object PdfBook {
         // 题目按顺序排，页码只会往后走：从上一组的页码开始找，避免同文不同页时匹配错
         var cursor = 0
         for ((gi, g) in groups.withIndex()) {
-            val isRealGroup = realGroup.matches(g.name)
-            if (!autoName.matches(g.name) && !isRealGroup) continue
+            val isRealGroup = realGroup.matches(g.name) && !autoSplit.matches(g.name)
+            if (!autoName.matches(g.name) && !isRealGroup && !autoSplit.matches(g.name)) continue
             val first = g.questions.firstOrNull() ?: continue
             val probe = Parser.toHalf(first.stem).replace(Regex("""\s"""), "").take(10)
             if (probe.length < 6) continue
