@@ -113,19 +113,38 @@ for ($i = $first; $i -le $last; $i++) {
             ($rw * $page.Size.Width), ($rh * $page.Size.Height))
     }
 
-    # 多遍识别：两遍的行取并集（同一行只留更长的那份），漏认的行能互相补
-    $merged = @{}
+    # 多遍识别：按坐标对齐——同一「行 + 横向位置」只留文字最全的那份，不同遍漏认的行互相补。
+    # 第 2 遍是放大渲染的，坐标要按倍率缩回第 1 遍的尺度才能对齐。
+    $all = @()
     for ($p = 0; $p -lt $passCount; $p++) {
-        $w = [int]($Scale * (1 + 0.18 * $p))
+        $k = 1 + 0.18 * $p
+        $w = [int]($Scale * $k)
         foreach ($it in (Invoke-PageOcr $page $w $sourceRect)) {
-            $key = ($it.Text -replace '[^\p{L}\p{N}]', '')
-            if ($key.Length -lt 1) { continue }
-            if (-not $merged.ContainsKey($key) -or $merged[$key].Text.Length -lt $it.Text.Length) {
-                $merged[$key] = $it
-            }
+            $all += [pscustomobject]@{ Top = ($it.Top / $k); Left = ($it.Left / $k); Text = $it.Text }
         }
     }
-    $best = @($merged.Values)
+    $all = @($all | Sort-Object Top, Left)
+    $yTol = [Math]::Max(8, $Scale * 0.006)
+    $xTol = [Math]::Max(12, $Scale * 0.01)
+    $cells = @()
+    foreach ($it in $all) {
+        $placed = $false
+        $key = ($it.Text -replace '[^\p{L}\p{N}]', '')
+        for ($ci = 0; $ci -lt $cells.Count; $ci++) {
+            $c = $cells[$ci]
+            if ([Math]::Abs($it.Top - $c.Top) -le $yTol -and [Math]::Abs($it.Left - $c.Left) -le $xTol) {
+                # 只有「同一句话的两种写法」才算重复；位置很靠近但内容不同的两段都要留
+                $ck = ($c.Text -replace '[^\p{L}\p{N}]', '')
+                if ($key -eq $ck -or $ck.Contains($key) -or $key.Contains($ck)) {
+                    if ($it.Text.Length -gt $c.Text.Length) { $c.Text = $it.Text }
+                    $placed = $true
+                    break
+                }
+            }
+        }
+        if (-not $placed) { $cells += [pscustomobject]@{ Top = $it.Top; Left = $it.Left; Text = $it.Text } }
+    }
+    $best = @($cells)
 
     $tol = [Math]::Max(8, $Scale * 0.006)
     $rows = @()

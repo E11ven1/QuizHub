@@ -1,0 +1,20 @@
+﻿{
+    "judge-夸夸刷":  {
+                      "groups":  17,
+                      "questions":  494,
+                      "answers":  422,
+                      "letters":  422
+                  },
+    "shuju-300":  {
+                      "groups":  30,
+                      "questions":  288,
+                      "answers":  288,
+                      "letters":  300
+                  },
+    "verbal-600":  {
+                       "groups":  60,
+                       "questions":  600,
+                       "answers":  600,
+                       "letters":  600
+                   }
+}
