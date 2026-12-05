@@ -67,6 +67,9 @@ object PdfBook {
         if (groups.isEmpty()) throw IllegalStateException("没有从 PDF 里切出题目")
         // 自动编号的「第 N 组」用页面页眉里的场次名替换（资料分析高分训练第一场…）
         groups = nameGroupsFromPages(groups, pages, tocEnd)
+        // 有些书只切出两三个巨大的组（标题被误认/漏认）：组内题号反复从 1 重启，
+        // 就按题号重启点再拆一次，避免「一个组 100 多题」。
+        groups = splitOversizedGroups(groups)
 
         // 只有「真的有答案区」才回填：书里出现过「答案」字样，或答案区位于全书后 40%。
         // 否则解析正文里零散的 A/B/C/D 会被误当答案，宁可留空让用户补。
@@ -279,6 +282,41 @@ object PdfBook {
             .trim()
 
     /** 没有章节标题：优先用 Parser 自带的分组；只有一个组时按题号重置再切。 */
+    /** 组内题号反复从 1 重启时，按重启点把大组拆开。 */
+    private fun splitOversizedGroups(groups: List<ParsedGroup>): List<ParsedGroup> {
+        val out = ArrayList<ParsedGroup>()
+        for (g in groups) {
+            if (g.questions.size <= 30) {
+                out.add(g)
+                continue
+            }
+            val parts = ArrayList<MutableList<ParsedQuestion>>()
+            var cur = ArrayList<ParsedQuestion>()
+            var prev = Int.MAX_VALUE
+            var restarts = 0
+            for (q in g.questions) {
+                val restart = q.number == 1 || (q.number > 0 && q.number <= prev && prev != Int.MAX_VALUE)
+                if (restart) restarts++
+                if (restart && cur.isNotEmpty()) {
+                    parts.add(cur)
+                    cur = ArrayList()
+                }
+                cur.add(q)
+                if (q.number > 0) prev = q.number
+            }
+            if (cur.isNotEmpty()) parts.add(cur)
+            val avg = if (parts.isEmpty()) 0 else g.questions.size / parts.size
+            if (restarts < 2 || parts.size < 2 || avg < 5) {
+                out.add(g)
+            } else {
+                parts.forEachIndexed { i, list ->
+                    out.add(ParsedGroup(g.name + "·" + (i + 1), list))
+                }
+            }
+        }
+        return out
+    }
+
     private fun fallbackGroups(pages: List<String>, answerStart: Int): List<ParsedGroup> {
         val text = pages.subList(0, minOf(answerStart, pages.size)).joinToString("\n")
         val parsed = Parser.parse(text)
