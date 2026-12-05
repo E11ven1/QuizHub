@@ -21,3 +21,6 @@ dist/*.apk
 tools/desktop-ocr/.classes/
 tools/desktop-ocr/.lib/
 tools/desktop-ocr/out/
+# 题库导出结果（本地生成，不进仓库）
+/题库导出/
+*.bank.json
