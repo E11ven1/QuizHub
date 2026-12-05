@@ -70,6 +70,8 @@ object PdfBook {
         // 有些书只切出两三个巨大的组（标题被误认/漏认）：组内题号反复从 1 重启，
         // 就按题号重启点再拆一次，避免「一个组 100 多题」。
         groups = splitOversizedGroups(groups)
+        // 页眉没认到场次的（整本就剩「未分组·N」），用目录名按顺序兜底命名
+        groups = nameGroupsFromToc(groups, parseTocTitles(pages, tocEnd))
 
         // 只有「真的有答案区」才回填：书里出现过「答案」字样，或答案区位于全书后 40%。
         // 否则解析正文里零散的 A/B/C/D 会被误当答案，宁可留空让用户补。
@@ -282,6 +284,57 @@ object PdfBook {
             .trim()
 
     /** 没有章节标题：优先用 Parser 自带的分组；只有一个组时按题号重置再切。 */
+    /**
+     * 从目录页抽取章节名（通用）：目录里带「第X场 / 第X部分 / 第X章 / 第X单元 / 专项刷题N」的行。
+     * 页眉识别失败时用它按顺序给组命名，避免整本书都叫「未分组·N」。
+     */
+    private fun parseTocTitles(pages: List<String>, tocEnd: Int): List<String> {
+        if (tocEnd <= 0) return emptyList()
+        val title = Regex("""^.{0,16}第[一二三四五六七八九十百\d]{1,3}(场|部分|章|单元|节|篇)|^.{0,16}专[项項]刷[题題]""")
+        val out = ArrayList<String>()
+        for (i in 0 until minOf(tocEnd, pages.size)) {
+            for (raw in pages[i].split("\n")) {
+                val line = TextCleaner.stripLeadingJunk(raw).trim()
+                if (line.length !in 3..30) continue
+                if (!title.containsMatchIn(line)) continue
+                // 去掉行尾的点线与页码
+                val name = line.replace(Regex("""[.．·…\s]+\d{1,3}\s*$"""), "")
+                    .replace(Regex("""^[^\u4e00-\u9fffA-Za-z0-9]+"""), "")
+                    .trim()
+                if (name.length in 3..30) out.add(name)
+            }
+        }
+        // 去重保序
+        val seen = HashSet<String>()
+        return out.filter { seen.add(TextCleaner.normalizeTitle(it)) }
+    }
+
+    /**
+     * 通用兜底：还没有名字的组（未分组·N / 第 N 组），按目录顺序命名。
+     * - 目录条目数 == 组数：一对一
+     * - 组数是目录条目的整数倍：每段轮流用「目录名·第K组」
+     * - 其它情况：按比例分配
+     */
+    private fun nameGroupsFromToc(groups: List<ParsedGroup>, tocTitles: List<String>): List<ParsedGroup> {
+        if (tocTitles.isEmpty() || groups.size < 2) return groups
+        val auto = Regex("""^(未分组|第 \d+ 组)(·\d+)?$""")
+        val need = groups.count { auto.matches(it.name) }
+        if (need == 0) return groups
+
+        val perSection = if (groups.size % tocTitles.size == 0) groups.size / tocTitles.size else 0
+        val counters = HashMap<String, Int>()
+        return groups.mapIndexed { gi, g ->
+            if (!auto.matches(g.name)) return@mapIndexed g
+            val title = when {
+                perSection > 0 -> tocTitles[gi / perSection]
+                else -> tocTitles[(gi.toLong() * tocTitles.size / groups.size).toInt().coerceIn(0, tocTitles.size - 1)]
+            }
+            val n = counters.merge(title, 1, Int::plus) ?: 1
+            val suffix = if (perSection > 1 || groups.size != tocTitles.size) "·第" + chineseNum(n) + "组" else ""
+            g.copy(name = title.trimEnd('·', ' ') + suffix)
+        }
+    }
+
     /** 组内题号反复从 1 重启时，按重启点把大组拆开。 */
     private fun splitOversizedGroups(groups: List<ParsedGroup>): List<ParsedGroup> {
         val out = ArrayList<ParsedGroup>()
@@ -295,7 +348,7 @@ object PdfBook {
             var prev = Int.MAX_VALUE
             var restarts = 0
             for (q in g.questions) {
-                val restart = q.number == 1 || (q.number > 0 && q.number <= prev && prev != Int.MAX_VALUE)
+                val restart = q.number == 1 && prev >= 2
                 if (restart) restarts++
                 if (restart && cur.isNotEmpty()) {
                     parts.add(cur)
@@ -307,10 +360,22 @@ object PdfBook {
             if (cur.isNotEmpty()) parts.add(cur)
             val avg = if (parts.isEmpty()) 0 else g.questions.size / parts.size
             if (restarts < 2 || parts.size < 2 || avg < 5) {
-                out.add(g)
+                // 组内没有题号重启，但题目太多（一章塞了 100+ 题）：按每 20 题切一块，便于练习
+                if (g.questions.size > 40) {
+                    var from = 0
+                    var k = 1
+                    while (from < g.questions.size) {
+                        val to = minOf(from + 20, g.questions.size)
+                        out.add(ParsedGroup(g.name.trimEnd('·', ' ') + "·" + k, g.questions.subList(from, to)))
+                        from = to
+                        k++
+                    }
+                } else {
+                    out.add(g)
+                }
             } else {
                 parts.forEachIndexed { i, list ->
-                    out.add(ParsedGroup(g.name + "·" + (i + 1), list))
+                    out.add(ParsedGroup(g.name.trimEnd('·', ' ') + "·" + (i + 1), list))
                 }
             }
         }
@@ -330,7 +395,7 @@ object PdfBook {
         for (q in flat) {
             // 规则：题号从 1 开始算一组；再遇到 1（或题号变小）就是下一组。
             // 两道题号之间的内容都算前一道题（页眉页脚已在 TextCleaner 里去掉）。
-            val restart = q.number == 1 || (q.number > 0 && q.number <= prev)
+            val restart = q.number == 1 && prev >= 2
             if (restart && current.isNotEmpty()) {
                 out.add(ParsedGroup("第 ${out.size + 1} 组", current))
                 current = ArrayList()
