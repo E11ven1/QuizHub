@@ -290,7 +290,10 @@ object PdfBook {
         var current = ArrayList<ParsedQuestion>()
         var prev = Int.MAX_VALUE
         for (q in flat) {
-            if (q.number > 0 && q.number <= prev && current.isNotEmpty()) {
+            // 规则：题号从 1 开始算一组；再遇到 1（或题号变小）就是下一组。
+            // 两道题号之间的内容都算前一道题（页眉页脚已在 TextCleaner 里去掉）。
+            val restart = q.number == 1 || (q.number > 0 && q.number <= prev)
+            if (restart && current.isNotEmpty()) {
                 out.add(ParsedGroup("第 ${out.size + 1} 组", current))
                 current = ArrayList()
             }
