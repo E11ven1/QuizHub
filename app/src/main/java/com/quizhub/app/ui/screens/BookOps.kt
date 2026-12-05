@@ -1,7 +1,8 @@
-﻿package com.quizhub.app.ui.screens
+package com.quizhub.app.ui.screens
 
 import android.content.Context
 import com.quizhub.app.data.BankJson
+import com.quizhub.app.data.Diagnostic
 import com.quizhub.app.data.Model
 import com.quizhub.app.ui.CategoryPicker
 import com.quizhub.app.ui.Nav
@@ -28,6 +29,7 @@ object BookOps {
                 "移动分类" to { moveCategory(ctx, nav, book.id, onChanged) },
                 "补答案（缺答案的题）" to { nav.push(AnswerFillerScreen(nav, book.id)) },
                 "导出为题库文件" to { export(ctx, nav, book.id) },
+                "导出诊断报告" to { exportDiagnostic(ctx, nav, book.id) },
                 "删除题库" to {
                     Ui.confirm(
                         ctx, "删除题库",
@@ -41,6 +43,24 @@ object BookOps {
                 }
             )
         )
+    }
+
+    /** 导出「导入诊断」：把这本书导入后的真实结构、缺项分布、问题清单写成 JSON。 */
+    fun exportDiagnostic(ctx: Context, nav: Nav, bookId: Long) {
+        val book = Model.getBook(bookId) ?: return
+        val json = Diagnostic.build(ctx, bookId)
+        val safeName = book.title.replace(Regex("""[\\/:*?"<>|]"""), "_")
+        nav.host.createDocument("$safeName-诊断.json") { uri ->
+            if (uri == null) return@createDocument
+            try {
+                nav.host.contentResolver.openOutputStream(uri)?.use {
+                    it.write(json.toByteArray(Charsets.UTF_8))
+                }
+                Ui.toast(ctx, "诊断报告已导出")
+            } catch (e: Exception) {
+                Ui.toast(ctx, "导出失败：${e.message}")
+            }
+        }
     }
 
     fun moveCategory(ctx: Context, nav: Nav, bookId: Long, onChanged: () -> Unit) {
