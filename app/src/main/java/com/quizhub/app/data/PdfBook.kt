@@ -68,8 +68,21 @@ object PdfBook {
         // 自动编号的「第 N 组」用页面页眉里的场次名替换（资料分析高分训练第一场…）
         groups = nameGroupsFromPages(groups, pages, tocEnd)
 
-        val answerSections = detectAnswerSections(clean, answerStart)
-        val filled = fillAnswers(groups, answerSections, clean, answerStart)
+        // 只有「真的有答案区」才回填：书里出现过「答案」字样，或答案区位于全书后 40%。
+        // 否则解析正文里零散的 A/B/C/D 会被误当答案，宁可留空让用户补。
+        val hasAnswerAnchor = pages.any { it.contains("答案") }
+        val answerBlockAtTail = answerStart < clean.size && answerStart >= (clean.size * 0.6).toInt()
+        // 还要看答案是否「成表」：带题号区间的答案能覆盖一半以上题目才算数，
+        // 否则正文里零散的字母会被当成答案（讲义类书籍最容易中招）。
+        val probe = if (hasAnswerAnchor || answerBlockAtTail) detectAnswerSections(clean, answerStart) else emptyList()
+        val totalQuestions = groups.sumOf { g -> g.questions.size }
+        val lettersSeen = probe.sumOf { it.second.size }
+        val numbered = if (hasAnswerAnchor || answerBlockAtTail) extractAnswers(clean, answerStart) else emptyMap()
+        val structured = lettersSeen >= (totalQuestions * 0.9).toInt() ||
+            numbered.size >= (totalQuestions * 0.5).toInt()
+        val trustedAnswer = hasAnswerAnchor || structured
+        val answerSections = if (trustedAnswer) probe else emptyList()
+        val filled = if (answerSections.isEmpty()) groups else fillAnswers(groups, answerSections, clean, answerStart)
         val applied = filled.sumOf { g -> g.questions.count { it.answer >= 0 && it.answer < it.options.size } }
         val missing = filled.sumOf { g -> g.questions.count { it.answer < 0 } }
 
@@ -452,7 +465,7 @@ object PdfBook {
     private fun countAnswerPatterns(text: String): Int {
         val t = normalizeDashText(text)
         var n = 0
-        n += Regex("""\d{1,3}\s*[-~至一]\s*\d{1,3}\s*[:：;；]?\s*[A-H]{2,30}""").findAll(t).count()
+        n += Regex("""\d{1,3}\s*[-~至一、，,．.]\s*\d{1,3}\s*[:：;；]?\s*[A-H]{2,30}""").findAll(t).count()
         n += Regex("""[(（]\d{1,3}[)）]\s*[A-H](?![A-Za-z])""").findAll(t).count()
         n += Regex("""(?<![\dA-Za-z])\d{1,3}\s*[.、：:]\s*[A-H](?![A-Za-z])""").findAll(t).count()
         return n
@@ -488,7 +501,7 @@ object PdfBook {
         val single = Regex("""^\s*\d{1,3}\s*[:：;；]?\s*([A-H])\s*$""").find(line)
         if (single != null) return listOf(single.groupValues[1][0] - 'A')
         // 兼容没有区间符号的答案行（如 `ABCDA BCDAB`），但要求字母足够多、且不是标题
-        if (!Regex("""\d{1,3}\s*[-~至一–—]\s*\d{1,3}""").containsMatchIn(line)) {
+        if (!Regex("""\d{1,3}\s*[-~至一–—、，,．.]\s*\d{1,3}""").containsMatchIn(line)) {
             val letters2 = line.replace(Regex("""[\d\s\-–—~至:：;；.、,，一|｜]"""), "")
                 .replace('0', 'D').replace('8', 'B')
                 .filter { it in 'A'..'H' }
@@ -605,6 +618,25 @@ object PdfBook {
             }
         }
 
+        // 2.6) 页内答案行（讲义 / 夸夸刷这类书）：答案不集中在最后，而是每组末尾一行
+        //     `答案·1一5：DACAB`，或 `答案 BDDAB` + 下一行 `：1一5：`。按出现顺序兜底。
+        val inline = collectInlineAnswers(pages)
+        if (inline.size >= 2) {
+            val alt = ArrayList<ParsedGroup>()
+            var c3 = 0
+            for (g in groups) {
+                val qs = g.questions.map { q ->
+                    if (c3 < inline.size) q.copy(answer = inline[c3++]) else q
+                }
+                alt.add(g.copy(questions = qs))
+            }
+            val altCount = alt.sumOf { g -> g.questions.count { it.answer >= 0 } }
+            val curCount = result.sumOf { g -> g.questions.count { it.answer >= 0 } }
+            if (altCount > curCount) {
+                for (i in alt.indices) result[i] = alt[i]
+            }
+        }
+
         // 3) 题号映射兜底（个别文字版 PDF）
         if (result.sumOf { g -> g.questions.count { it.answer >= 0 } } == 0) {
             val map = extractAnswers(pages, answerStart)
@@ -623,13 +655,52 @@ object PdfBook {
         return result
     }
 
+    /**
+     * 页内答案行：讲义/夸夸刷这类书每组末尾给一行答案（`答案·1一5：DACAB 6一8：AAC`），
+     * 或不带区间（`答案 BDDAB` + 下一行 `：1一5：`）。按出现顺序收字母做兜底。
+     */
+    private fun collectInlineAnswers(pages: List<String>): List<Int> {
+        val out = ArrayList<Int>()
+        for (page in pages) {
+            val lines = page.split("\n")
+            for (idx in lines.indices) {
+                val t = lines[idx].trim()
+                if (t.length !in 2..60 || !t.contains("答案")) continue
+                // 题目正文里也会出现「答案」，这类句子排除
+                if (t.contains("答案是") || t.contains("答案为") || t.contains("答案的是")) continue
+                // 从「答案」这一行往后连续取答案数据行（最多 8 行）
+                var j = idx
+                var taken = 0
+                while (j < lines.size && taken < 8) {
+                    val line = lines[j].trim()
+                    if (line.isEmpty()) {
+                        j++
+                        continue
+                    }
+                    val letters = lettersOf(line)
+                    if (letters.size >= 2) {
+                        out.addAll(letters)
+                        taken++
+                        j++
+                    } else if (j == idx) {
+                        // 标题行本身没有字母（`答案对照表`），继续看下一行
+                        j++
+                    } else {
+                        break
+                    }
+                }
+            }
+        }
+        return out
+    }
+
     /** 按题号解析答案（文字版 PDF 的 `1.A 2.B` 之类）。 */
     fun extractAnswers(pages: List<String>, start: Int): Map<Int, Int> {
         if (start >= pages.size) return emptyMap()
         val text = normalizeDashText(pages.subList(start, pages.size).joinToString("\n"))
         val map = HashMap<Int, Int>()
 
-        Regex("""(\d{1,3})\s*[-~至一]\s*(\d{1,3})\s*[:：;；]?\s*([A-H][A-H\s]{1,40})""")
+        Regex("""(\d{1,3})\s*[-~至一、，,．.]\s*(\d{1,3})\s*[:：;；]?\s*([A-H][A-H\s]{1,40})""")
             .findAll(text).forEach { m ->
                 val from = m.groupValues[1].toIntOrNull() ?: return@forEach
                 val to = m.groupValues[2].toIntOrNull() ?: return@forEach
