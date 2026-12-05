@@ -5,6 +5,7 @@
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.0.21-7f52ff">
   <img alt="License" src="https://img.shields.io/badge/License-MIT-blue">
   <img alt="Version" src="https://img.shields.io/badge/Version-1.1.0--test7-orange">
+  <a href="https://github.com/E11ven1/QuizHub"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-E11ven1%2FQuizHub-181717"></a>
 </p>
 
 一个**完全离线**的个人刷题 App：把 PDF / 文本 / 图片题库导入手机，一题一屏练习、整组后统一看答案、自动收集错题、按考试模式限时模考、统计图表看进步。
