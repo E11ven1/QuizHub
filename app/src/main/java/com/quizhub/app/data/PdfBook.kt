@@ -1,0 +1,644 @@
+package com.quizhub.app.data
+
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import java.io.File
+
+/**
+ * 整本 PDF → 题库。
+ *
+ * 分组优先级：
+ * 1. 章节标题（第X部分 / 专项刷题N / 黑白块 / 思维导图…）→ 一级·二级 命名
+ * 2. PDF 书签（outline）
+ * 3. 题号重新从 1 开始 → 自动切下一组
+ *
+ * 答案：
+ * - 有「专项/章节」标题的答案表 → 按章节标题与题目组一一对应回填
+ * - 否则按题号映射 / 全局顺序兜底
+ */
+object PdfBook {
+
+    data class Result(
+        val book: ParsedBook,
+        val usedOutline: Boolean,
+        val answerTableFound: Boolean,
+        val answersApplied: Int,
+        val missingAnswers: Int
+    )
+
+    data class Section(val level: Int, val title: String, val startPage: Int)
+
+    private val L1 = Regex("""^第[一二三四五六七八九十百\d]+部[分都]""")
+    // 专项标题的 OCR 坑：`专項刷題二`（繁体）、`专项刷题逻辑判断`（编号丢了）、`专项刷题 定义判斯`（编号+错字）
+    private val L2 = Regex(
+        """^(专[项項]刷[题題]\s*[一二三四五六七八九十百\d]*\s*.*|黑白块专[项項].*|高频模型.*|3\+3.*思维导图.*""" +
+            """|[“"「]?黑白块[”"」]?\s*思维导图.*|刘义恒图推.*|.*思维导图.*串讲.*)$"""
+    )
+    private val KEY = Regex("""专[项項]刷[题題]\s*[一二三四五六七八九十百\d]+""")
+
+    fun parse(file: File): Result {
+        PDDocument.load(file).use { doc ->
+            if (doc.numberOfPages <= 0) throw PdfText.NoTextLayerException(0)
+            val pages = PdfText.pageTexts(doc)
+            val outline = PdfText.outlineOf(doc)
+            return build(pages, outline)
+        }
+    }
+
+    fun build(
+        pages: List<String>,
+        outline: List<PdfText.OutlineEntry>,
+        padOptions: Boolean = false
+    ): Result {
+        val clean = pages.map { TextCleaner.clean(it) }
+        val answerStart = findAnswerStart(clean)
+
+        val tocEnd = tocEndPage(clean, answerStart)
+        // 1) PDF 书签最准（电脑端内置题库就是按它分的：场 → 组）
+        var groups = groupsFromOutline(clean, outline, answerStart)
+        val usedOutline = groups.size >= 2
+        var usedSections = false
+        // 2) 没有书签才看正文里的章节标题（第X部分 / 专项刷题N）
+        if (!usedOutline) {
+            val sections = detectSections(clean, tocEnd, answerStart)
+            groups = if (sections.size >= 2) groupsFromSections(clean, sections, answerStart) else emptyList()
+            usedSections = groups.isNotEmpty()
+            if (!usedSections) groups = fallbackGroups(clean, answerStart)
+        }
+        if (groups.isEmpty()) throw IllegalStateException("没有从 PDF 里切出题目")
+        // 自动编号的「第 N 组」用页面页眉里的场次名替换（资料分析高分训练第一场…）
+        groups = nameGroupsFromPages(groups, pages, tocEnd)
+
+        val answerSections = detectAnswerSections(clean, answerStart)
+        val filled = fillAnswers(groups, answerSections, clean, answerStart)
+        val applied = filled.sumOf { g -> g.questions.count { it.answer >= 0 && it.answer < it.options.size } }
+        val missing = filled.sumOf { g -> g.questions.count { it.answer < 0 } }
+
+        val normalized = if (!padOptions) filled else filled.map { g ->
+            g.copy(questions = g.questions.map { q ->
+                if (q.options.size >= 2) q
+                else {
+                    val placeholders = listOf("A", "B", "C", "D")
+                    q.copy(
+                        options = placeholders,
+                        status = if (q.answer in placeholders.indices) Question.STATUS_NORMAL
+                        else Question.STATUS_NEEDS_FIX,
+                        optionsIncomplete = true
+                    )
+                }
+            })
+        }
+
+        val statusFixed = normalized.map { g ->
+            g.copy(questions = g.questions.map { q ->
+                var opts = q.options
+                var incomplete = q.optionsIncomplete
+                // 答案下标超过选项数（OCR 只认出 A/B）→ 补占位选项
+                if (q.answer in 0..7 && q.answer >= opts.size) {
+                    opts = (0..q.answer).map { ('A' + it).toString() }
+                    incomplete = true
+                }
+                if (opts.size >= 2 && q.answer in opts.indices) {
+                    q.copy(options = opts, optionsIncomplete = incomplete, status = Question.STATUS_NORMAL)
+                } else {
+                    q.copy(options = opts, optionsIncomplete = incomplete, status = Question.STATUS_NEEDS_FIX)
+                }
+            })
+        }
+
+        return Result(
+            book = ParsedBook("PDF 题库", pages.size, statusFixed),
+            usedOutline = usedOutline,
+            answerTableFound = answerSections.isNotEmpty(),
+            answersApplied = applied,
+            missingAnswers = missing
+        )
+    }
+
+    // ---------------- 章节 ----------------
+
+    private val OUTLINE_LEVEL1 = Regex("""第[一二三四五六七八九十百\d]{1,3}(场|部分|单元|篇|章|讲)""")
+    private val OUTLINE_LEVEL2 = Regex("""第[一二三四五六七八九十百\d]{1,3}组""")
+
+    /**
+     * 按 PDF 书签分组：书签是作者自己排的目录，比 OCR 猜标题准得多。
+     *
+     * 一层是场次（`中心理解高分训练第一场`），二层是组（`第一组`），
+     * 组名拼成 `场·组`，跟电脑端内置题库一致。每个书签的正文范围到下一个书签为止。
+     */
+    private fun groupsFromOutline(
+        pages: List<String>,
+        outline: List<PdfText.OutlineEntry>,
+        answerStart: Int
+    ): List<ParsedGroup> {
+        if (outline.size < 2) return emptyList()
+        val limit = minOf(answerStart, pages.size)
+        val entries = outline
+            .filter { it.pageIndex in 0 until limit && it.title.isNotBlank() }
+            .sortedBy { it.pageIndex }
+        if (entries.size < 2) return emptyList()
+
+        val out = ArrayList<ParsedGroup>()
+        var parent = ""
+        val seen = HashSet<String>()
+        for ((i, e) in entries.withIndex()) {
+            val title = e.title.trim().replace(Regex("""\s+"""), " ")
+            val isGroup = OUTLINE_LEVEL2.containsMatchIn(title) && !OUTLINE_LEVEL1.containsMatchIn(title)
+            if (!isGroup) parent = title
+            val from = e.pageIndex
+            val to = minOf(entries.getOrNull(i + 1)?.pageIndex ?: limit, limit)
+            if (to <= from) continue
+            val text = pages.subList(from, to).joinToString("\n")
+            val questions = Parser.parse(text).groups.flatMap { it.questions }.filter { q ->
+                // 书签页范围偶尔重叠，同一道题只留一次
+                seen.add(q.stem.take(24).replace(Regex("""\s"""), "") + "#" + q.number)
+            }
+            if (questions.isEmpty()) continue
+            val name = if (isGroup && parent.isNotBlank()) "$parent·$title" else title
+            out.add(ParsedGroup(name, questions))
+        }
+        return out
+    }
+
+    private fun shorten(line: String): String =
+        line.replace(Regex("""[.·…]{2,}.*$"""), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .take(40)
+
+    private fun isSectionHeading(line: String): Boolean {
+        val t = line.trim()
+        if (t.isEmpty() || t.length > 40) return false
+        if (t.contains("。") || t.contains("，")) return false
+
+        return L1.containsMatchIn(t) || L2.matches(t)
+    }
+
+    /** 目录页范围（含「目录」的那页 + 后续 2 页），这些页面不参与章节检测。 */
+    fun tocEndPage(pages: List<String>, limit: Int): Int {
+        val end = minOf(limit, pages.size, 24)
+        var start = -1
+        for (i in 0 until end) {
+            val head = pages[i].take(400)
+            if (head.contains("目录") || head.contains("目 录")) {
+                start = i
+                break
+            }
+        }
+        if (start < 0) return 0
+        var last = start
+        for (i in start until minOf(start + 4, end)) {
+            val lines = pages[i].split("\n")
+            val numbered = lines.count { Regex("""\d{2,3}\s*$""").containsMatchIn(it.trim()) }
+            if (i == start || numbered >= 3) last = i
+        }
+        return last + 1
+    }
+
+    fun detectSections(pages: List<String>, from: Int, to: Int): List<Section> {
+        val out = ArrayList<Section>()
+        for (i in from until minOf(to, pages.size)) {
+            // 章节标题都在页首：一页里最多认两个（「第一部分」和紧跟的「专项刷题一」会挤在同一页）
+            var scanned = 0
+            var found = 0
+            for (line in pages[i].split("\n")) {
+                val t = line.trim()
+                if (t.isEmpty()) continue
+                scanned++
+                if (isSectionHeading(t)) {
+                    val level = if (L1.containsMatchIn(t)) 1 else 2
+                    out.add(Section(level, shorten(t), i))
+                    found++
+                }
+                if (scanned >= 4 || found >= 2) break
+            }
+        }
+        return out.distinctBy { it.title to it.startPage }
+    }
+
+    private fun groupsFromSections(
+        pages: List<String>,
+        sections: List<Section>,
+        answerStart: Int
+    ): List<ParsedGroup> {
+        val out = ArrayList<ParsedGroup>()
+        var currentL1 = ""
+        var specialNo = 0
+        for ((idx, sec) in sections.withIndex()) {
+            if (sec.level == 1) currentL1 = sec.title
+            // 「思维导图串讲」是讲义页，没有题目，跳过
+            if (sec.title.contains("串讲")) continue
+            val end = sections.getOrNull(idx + 1)?.startPage ?: answerStart
+            if (end <= sec.startPage) continue
+            val text = pages.subList(sec.startPage, minOf(end, answerStart)).joinToString("\n")
+            val parsed = Parser.parse(text)
+            val questions = parsed.groups.flatMap { it.questions }
+            if (questions.isEmpty()) continue
+            val isSpecial = SPECIAL_HEAD.containsMatchIn(sec.title)
+            if (isSpecial) specialNo++
+            val secTitle = if (isSpecial) numberSpecial(tidyTitle(sec.title), specialNo) else tidyTitle(sec.title)
+            val shortL1 = tidyTitle(L1.find(currentL1)?.value ?: currentL1)
+            val name = when {
+                sec.level == 1 -> tidyTitle(L1.find(sec.title)?.value ?: sec.title)
+                shortL1.isNotBlank() -> "$shortL1 · $secTitle"
+                else -> secTitle
+            }
+            out.add(ParsedGroup(name, questions))
+        }
+        return out
+    }
+
+    /** 「专项刷题N」这类标题：OCR 常把编号认丢，按出现顺序补上。 */
+    private val SPECIAL_HEAD = Regex("""^专[项項]刷[题題]""")
+    private val SPECIAL_NUM = Regex("""^专[项項]刷[题題]\s*([一二三四五六七八九十百\d]+)?""")
+
+    private fun numberSpecial(title: String, n: Int): String {
+        val m = SPECIAL_NUM.find(title) ?: return title
+        if (!m.groupValues[1].isNullOrEmpty()) return title
+        val head = "专项刷题"
+        val rest = title.substring(m.range.last + 1).trim()
+        return if (rest.isEmpty()) head + chineseNum(n) else head + chineseNum(n) + " " + rest
+    }
+
+    /** 章节名清洗：繁体「項/題」拉回简体。 */
+    private fun tidyTitle(title: String): String =
+        title.replace('項', '项').replace('題', '题')
+            .replace(Regex("""\s{2,}"""), " ")
+            .trim()
+
+    /** 没有章节标题：优先用 Parser 自带的分组；只有一个组时按题号重置再切。 */
+    private fun fallbackGroups(pages: List<String>, answerStart: Int): List<ParsedGroup> {
+        val text = pages.subList(0, minOf(answerStart, pages.size)).joinToString("\n")
+        val parsed = Parser.parse(text)
+        if (parsed.groups.size > 1) return parsed.groups
+
+        val flat = parsed.groups.flatMap { it.questions }
+        if (flat.isEmpty()) return emptyList()
+        val out = ArrayList<ParsedGroup>()
+        var current = ArrayList<ParsedQuestion>()
+        var prev = Int.MAX_VALUE
+        for (q in flat) {
+            if (q.number > 0 && q.number <= prev && current.isNotEmpty()) {
+                out.add(ParsedGroup("第 ${out.size + 1} 组", current))
+                current = ArrayList()
+            }
+            current.add(q)
+            if (q.number > 0) prev = q.number
+        }
+        if (current.isNotEmpty()) out.add(ParsedGroup("第 ${out.size + 1} 组", current))
+        return out
+    }
+
+    /**
+     * 自动编号的「第 N 组」不好认，用人眼能认的场次名替换：
+     * 取该组第一题所在页的页眉（`资料分析高分训练第一场` 这类），同一场次下有多组时补「· 一 / · 二」。
+     */
+    private fun nameGroupsFromPages(
+        groups: List<ParsedGroup>,
+        pages: List<String>,
+        tocEnd: Int = 0
+    ): List<ParsedGroup> {
+        val autoName = Regex("""^第 \d+ 组$""")
+        val runHead = Regex("""第([一二三四五六七八九十百\d]{1,3})([场组])""")
+        // 每页的页眉候选（去掉行首 `|`、`L` 这类 OCR 噪点）
+        val pageHead = pages.map { p ->
+            p.split("\n")
+                .map { TextCleaner.stripLeadingJunk(it) }
+                .firstOrNull { it.length in 4..26 && runHead.containsMatchIn(it) }
+        }
+        // 每个场次用正文页眉投票选出最干净的写法（TOC 页不参与投票，免得把「…， 17」算进去）。
+        // 注意：不同系列会共用同一个编号（`中心理解第二场` / `逻辑填空第二场`），
+        // 所以 key 用「场次编号 + 前缀前两个字」。
+        fun sectionKey(header: String): String? {
+            val m = runHead.find(header) ?: return null
+            val prefix = header.substring(0, m.range.first).replace(Regex("""[\s|｜]"""), "")
+            return prefix.take(2) + "#" + m.groupValues[1]
+        }
+        // 目录页里的场次名（排版最大、识别最准）
+        val tocName = HashMap<String, String>()
+        for (i in 0 until minOf(tocEnd, pages.size)) {
+            for (raw in pages[i].split("\n")) {
+                val line = TextCleaner.stripLeadingJunk(raw)
+                val m = runHead.find(line) ?: continue
+                val name = line.substring(0, m.range.last + 1)
+                    .replace(Regex("""^[^\u4e00-\u9fffA-Za-z0-9]+"""), "")
+                    .trim()
+                if (name.length in 4..30) tocName.putIfAbsent(sectionKey(name) ?: continue, name)
+            }
+        }
+        val bestName = HashMap<String, String>()
+        run {
+            val votes = HashMap<String, HashMap<String, Int>>()
+            for (i in pageHead.indices) {
+                if (i < tocEnd) continue
+                val h = pageHead[i] ?: continue
+                val key = sectionKey(h) ?: continue
+                votes.getOrPut(key) { HashMap() }.merge(h, 1, Int::plus)
+            }
+            // 目录名也算一票，避免正文页眉全是错字时没有干净写法可选
+            for ((key, name) in tocName) {
+                votes.getOrPut(key) { HashMap() }.merge(name, 1, Int::plus)
+            }
+            // 全书字符频率：OCR 错字（觸/慎）在整本书里都很少见，用它把近似写法里的错字挑出来
+            val freq = HashMap<Char, Int>()
+            for (p in pages) for (c in p) if (c.isLetterOrDigit()) freq[c] = (freq[c] ?: 0) + 1
+            val lenVotes = HashMap<Int, Int>()
+            votes.values.forEach { m -> m.forEach { (h, c) -> lenVotes[h.length] = (lenVotes[h.length] ?: 0) + c } }
+            val bookLen = lenVotes.maxByOrNull { it.value }?.key ?: 0
+            for ((key, map) in votes) {
+                bestName[key] = mergeVariants(map, freq, bookLen)
+            }
+        }
+        val plain = pages.map { it.replace(Regex("""\s"""), "") }
+        val headers = arrayOfNulls<String>(groups.size)
+        // 题目按顺序排，页码只会往后走：从上一组的页码开始找，避免同文不同页时匹配错
+        var cursor = 0
+        for ((gi, g) in groups.withIndex()) {
+            if (!autoName.matches(g.name)) continue
+            val first = g.questions.firstOrNull() ?: continue
+            val probe = first.stem.replace(Regex("""\s"""), "").take(10)
+            if (probe.length < 6) continue
+            val from = cursor
+            val startPage = (from until pages.size).firstOrNull { plain[it].contains(probe) }
+                ?: (0 until from).firstOrNull { plain[it].contains(probe) }
+                ?: continue
+            cursor = startPage
+            // 这一组跨的几页都看一眼页眉，取出现最多的那个（单页 OCR 偶尔会把「分析」认错）
+            val lastQ = g.questions.last().stem.replace(Regex("""\s"""), "").take(10)
+            val endPage = if (lastQ.length >= 6) {
+                (startPage until pages.size).firstOrNull { plain[it].contains(lastQ) } ?: startPage
+            } else startPage
+            val heads = (startPage..endPage).mapNotNull { pageHead[it] }
+            val head = pageHead[startPage]
+                ?: heads.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+                ?: (startPage..minOf(pages.size - 1, endPage + 3)).mapNotNull { pageHead[it] }.firstOrNull()
+                ?: (maxOf(0, startPage - 3) until startPage).mapNotNull { pageHead[it] }.lastOrNull()
+                ?: continue
+            val m = runHead.find(head) ?: continue
+            val num = m.groupValues[1]
+            val key = sectionKey(head)
+            headers[gi] = (key?.let { bestName[it] ?: tocName[it] })
+                ?: ("第" + num + m.groupValues[2])
+        }
+        // 场次必须单调递增；边界页的页眉容易被上一场/下一场带偏，多出来的那组还给前一场
+        val order = headers.filterNotNull().distinct()
+        if (order.size >= 2) {
+            val idxOf = order.withIndex().associate { it.value to it.index }
+            val counts = IntArray(order.size)
+            headers.forEach { h -> if (h != null) counts[idxOf.getValue(h)]++ }
+            val expected = (headers.size + order.size - 1) / order.size
+            for (i in 0 until order.size - 1) {
+                if (counts[i] < expected && counts[i + 1] > expected) {
+                    val gi = headers.indexOfFirst { it == order[i + 1] }
+                    if (gi >= 0) {
+                        headers[gi] = order[i]
+                        counts[i]++
+                        counts[i + 1]--
+                    }
+                }
+            }
+        }
+        // 同一场次下有多组时补 一 / 二
+        val seen = HashMap<String, Int>()
+        val total = headers.filterNotNull().groupingBy { it }.eachCount()
+        return groups.mapIndexed { gi, g ->
+            val base = headers[gi] ?: return@mapIndexed g
+            val n = total.getValue(base)
+            if (n <= 1) return@mapIndexed g.copy(name = base)
+            val idx = (seen[base] ?: 0) + 1
+            seen[base] = idx
+            g.copy(name = base + "·第" + chineseNum(idx) + "组")
+        }
+    }
+
+    /**
+     * 同一个场次在正文页眉里会有多种 OCR 写法（`中心理解` / `中心理觸解` / `逻辑填空` / `逻辑慎空`）。
+     * 先按「长度」投票选出主流长度，再把同长度的候选逐字投票合并，修掉个别错字。
+     */
+    private fun mergeVariants(votes: Map<String, Int>, freq: Map<Char, Int>, bookLen: Int): String {
+        // 场次名长度全书基本一致：优先选和全书主流长度相同的写法（OCR 错字多半是多认/少认一个字）
+        val cands = votes.keys.filter { it.length == bookLen }.ifEmpty { votes.keys }
+        if (cands.size == 1) return cands.first()
+        return cands.maxByOrNull { h ->
+            val avg = h.sumOf { freq[it] ?: 0 }.toDouble() / h.length
+            avg * 1000 + votes.getValue(h)
+        } ?: votes.keys.first()
+    }
+
+    private fun chineseNum(n: Int): String {
+        val digits = "零一二三四五六七八九"
+        return when {
+            n <= 0 -> n.toString()
+            n < 10 -> digits[n].toString()
+            n < 20 -> "十" + if (n == 10) "" else digits[n % 10].toString()
+            else -> digits[n / 10].toString() + "十" + if (n % 10 == 0) "" else digits[n % 10].toString()
+        }
+    }
+
+    // ---------------- 答案 ----------------
+
+    private fun normalizeDashText(text: String): String =
+        text.replace('–', '-').replace('—', '-').replace('－', '-')
+
+    private fun countAnswerPatterns(text: String): Int {
+        val t = normalizeDashText(text)
+        var n = 0
+        n += Regex("""\d{1,3}\s*[-~至]\s*\d{1,3}\s*[:：;；]?\s*[A-H]{2,30}""").findAll(t).count()
+        n += Regex("""[(（]\d{1,3}[)）]\s*[A-H](?![A-Za-z])""").findAll(t).count()
+        n += Regex("""(?<![\dA-Za-z])\d{1,3}\s*[.、：:]\s*[A-H](?![A-Za-z])""").findAll(t).count()
+        return n
+    }
+
+    fun findAnswerStart(pages: List<String>): Int {
+        var last = -1
+        for (i in pages.indices.reversed()) {
+            if (countAnswerPatterns(pages[i]) >= 2) {
+                last = i
+                break
+            }
+        }
+        if (last < 0) return pages.size
+        var first = last
+        var gap = 0
+        var i = last - 1
+        while (i >= 0) {
+            if (countAnswerPatterns(pages[i]) >= 2) {
+                first = i
+                gap = 0
+            } else {
+                gap++
+                if (gap > 2) break
+            }
+            i--
+        }
+        return first
+    }
+
+    private fun lettersOf(line: String): List<Int> {
+        // 单独一题的答案：`16: D`、`31 C`
+        val single = Regex("""^\s*\d{1,3}\s*[:：;；]?\s*([A-H])\s*$""").find(line)
+        if (single != null) return listOf(single.groupValues[1][0] - 'A')
+        // 兼容没有区间符号的答案行（如 `ABCDA BCDAB`），但要求字母足够多、且不是标题
+        if (!Regex("""\d{1,3}\s*[-~至一–—]\s*\d{1,3}""").containsMatchIn(line)) {
+            val letters2 = line.replace(Regex("""[\d\s\-–—~至:：;；.、,，一|｜]"""), "")
+                .replace('0', 'D').replace('8', 'B')
+                .filter { it in 'A'..'H' }
+            val digits = line.count { it in '0'..'9' }
+            return if (letters2.length >= 5 && digits >= 2) letters2.map { it - 'A' } else emptyList()
+        }
+        val lettersOnly = line.replace(Regex("""[\d\s\-–—~至:：;；.、,，一]"""), "")
+            .replace('0', 'D')
+            .replace('8', 'B')
+            .filter { it in 'A'..'H' }
+        return lettersOnly.map { it - 'A' }
+    }
+
+    /** 答案页 → 按章节标题切段（没有标题时返回一个空标题段）。 */
+    fun detectAnswerSections(pages: List<String>, start: Int): List<Pair<String, List<Int>>> {
+        if (start >= pages.size) return emptyList()
+        val titles = ArrayList<String>()
+        val blocks = ArrayList<MutableList<Int>>()
+        var current: MutableList<Int>? = null
+        for (i in start until pages.size) {
+            for (line in pages[i].split("\n")) {
+                val t = line.trim()
+                if (t.isEmpty()) continue
+                if (isSectionHeading(t)) {
+                    current = ArrayList()
+                    titles.add(shorten(t))
+                    blocks.add(current!!)
+                    continue
+                }
+                val letters = lettersOf(t)
+                if (letters.size < 2) continue
+                if (current == null) {
+                    current = ArrayList()
+                    titles.add("")
+                    blocks.add(current!!)
+                }
+                current.addAll(letters)
+            }
+        }
+        return titles.indices.map { titles[it] to blocks[it] }
+    }
+
+    private fun keyOf(title: String): String =
+        KEY.find(title)?.value?.replace('題', '题') ?: TextCleaner.normalizeTitle(title)
+
+    private fun fillAnswers(
+        groups: List<ParsedGroup>,
+        answerSections: List<Pair<String, List<Int>>>,
+        pages: List<String>,
+        answerStart: Int
+    ): List<ParsedGroup> {
+        val result = groups.map { it.copy(questions = it.questions.toList()) }.toMutableList()
+        val used = BooleanArray(answerSections.size)
+
+        // 1) 按章节标题逐段对应：只有「字母数 ≈ 题目数」才敢用，避免错位
+        if (answerSections.size >= 2 && groups.size >= 2) {
+            for ((gi, g) in result.withIndex()) {
+                val gk = keyOf(g.name)
+                if (gk.isBlank()) continue
+                val si = answerSections.indices.firstOrNull { used[it].not() && keyOf(answerSections[it].first) == gk }
+                if (si == null) continue
+                val letters = answerSections[si].second
+                val n = g.questions.size
+                val tolerance = maxOf(3, n / 10)
+                if (letters.isEmpty() || Math.abs(letters.size - n) > tolerance) continue
+                used[si] = true
+                var cursor = 0
+                val qs = g.questions.map { q ->
+                    if (q.answer < 0 && cursor < letters.size) {
+                        val ans = letters[cursor++]
+                        q.copy(answer = ans)
+                    } else q
+                }
+                result[gi] = g.copy(questions = qs)
+            }
+        }
+
+        // 2) 剩余题目按全局字母顺序兜底
+        val remainingLetters = ArrayList<Int>()
+        for (i in answerSections.indices) {
+            if (!used[i]) remainingLetters.addAll(answerSections[i].second)
+        }
+        var cursor = 0
+        for ((gi, g) in result.withIndex()) {
+            val qs = g.questions.map { q ->
+                if (q.answer < 0 && cursor < remainingLetters.size) {
+                    val ans = remainingLetters[cursor++]
+                    q.copy(answer = ans)
+                } else q
+            }
+            result[gi] = g.copy(questions = qs)
+        }
+
+        // 2.5) 全局顺序策略：整本书答案本来就是按题目顺序排的，
+        // 若它覆盖的题数更多，就采用它（比逐段对齐更容易全量命中）
+        val globalLetters = ArrayList<Int>()
+        for ((_, letters) in answerSections) globalLetters.addAll(letters)
+        if (globalLetters.size >= result.sumOf { g -> g.questions.count { it.answer >= 0 } }) {
+            val alt = ArrayList<ParsedGroup>()
+            var c2 = 0
+            for (g in groups) {
+                val qs = g.questions.map { q ->
+                    if (c2 < globalLetters.size) {
+                        val ans = globalLetters[c2++]
+                        q.copy(answer = ans)
+                    } else q
+                }
+                alt.add(g.copy(questions = qs))
+            }
+            val altCount = alt.sumOf { g -> g.questions.count { it.answer >= 0 } }
+            val curCount = result.sumOf { g -> g.questions.count { it.answer >= 0 } }
+            if (altCount > curCount) {
+                for (i in alt.indices) result[i] = alt[i]
+            }
+        }
+
+        // 3) 题号映射兜底（个别文字版 PDF）
+        if (result.sumOf { g -> g.questions.count { it.answer >= 0 } } == 0) {
+            val map = extractAnswers(pages, answerStart)
+            if (map.isNotEmpty()) {
+                var seq = 0
+                for ((gi, g) in result.withIndex()) {
+                    val qs = g.questions.map { q ->
+                        seq++
+                        val ans = map[seq]
+                        if (q.answer < 0 && ans != null) q.copy(answer = ans) else q
+                    }
+                    result[gi] = g.copy(questions = qs)
+                }
+            }
+        }
+        return result
+    }
+
+    /** 按题号解析答案（文字版 PDF 的 `1.A 2.B` 之类）。 */
+    fun extractAnswers(pages: List<String>, start: Int): Map<Int, Int> {
+        if (start >= pages.size) return emptyMap()
+        val text = normalizeDashText(pages.subList(start, pages.size).joinToString("\n"))
+        val map = HashMap<Int, Int>()
+
+        Regex("""(\d{1,3})\s*[-~至]\s*(\d{1,3})\s*[:：;；]?\s*([A-H][A-H\s]{1,40})""")
+            .findAll(text).forEach { m ->
+                val from = m.groupValues[1].toIntOrNull() ?: return@forEach
+                val to = m.groupValues[2].toIntOrNull() ?: return@forEach
+                val letters = m.groupValues[3].replace(Regex("""\s"""), "")
+                for ((k, ch) in letters.withIndex()) {
+                    val num = from + k
+                    if (num in from..to && ch in 'A'..'H') map[num] = ch - 'A'
+                }
+            }
+        Regex("""[(（](\d{1,3})[)）]\s*([A-H])(?![A-Za-z])""").findAll(text).forEach { m ->
+            val num = m.groupValues[1].toIntOrNull() ?: return@forEach
+            val ch = m.groupValues[2].firstOrNull() ?: return@forEach
+            if (map[num] == null) map[num] = ch - 'A'
+        }
+        Regex("""(?<![\dA-Za-z])(\d{1,3})\s*[.、：:]\s*([A-H])(?![A-Za-z])""").findAll(text).forEach { m ->
+            val num = m.groupValues[1].toIntOrNull() ?: return@forEach
+            val ch = m.groupValues[2].firstOrNull() ?: return@forEach
+            if (map[num] == null) map[num] = ch - 'A'
+        }
+        return map
+    }
+}

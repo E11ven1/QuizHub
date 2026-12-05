@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="white">#FFFFFFFF</color>
+
+    <!-- 品牌色 -->
+    <color name="brand_primary">#6D4AFF</color>
+    <color name="brand_light">#9B7BFF</color>
+    <color name="brand_deep">#2A1665</color>
+
+    <!-- 背景 -->
+    <color name="bg_top">#1E0D4A</color>
+    <color name="bg_bottom">#6B3BE8</color>
+    <color name="ic_launcher_background">#5B2BD6</color>
+
+    <!-- 深色背景上的文字 -->
+    <color name="text_on_dark_muted">#C9BCFF</color>
+    <color name="text_on_dark_faint">#9C8CD6</color>
+
+    <!-- 界面语义色（浅色） -->
+    <color name="ui_bg">#F4F2FB</color>
+    <color name="ui_surface">#FFFFFFFF</color>
+    <color name="ui_surface_2">#F8F6FE</color>
+    <color name="ui_text">#1B1533</color>
+    <color name="ui_text2">#6B6785</color>
+    <color name="ui_text3">#9C98B3</color>
+    <color name="ui_border">#E7E3F2</color>
+    <color name="ui_primary">#6D4AFF</color>
+    <color name="ui_primary_soft">#EDE8FF</color>
+    <color name="ui_success">#17A34A</color>
+    <color name="ui_success_soft">#E7F7ED</color>
+    <color name="ui_error">#DC2626</color>
+    <color name="ui_error_soft">#FDECEC</color>
+    <color name="ui_warn">#B45309</color>
+    <color name="ui_warn_soft">#FEF3E2</color>
+</resources>

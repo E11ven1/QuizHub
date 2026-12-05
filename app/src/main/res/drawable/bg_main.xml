@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 品牌背景：左上深紫 → 右下亮紫的斜向渐变 -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="315"
+                android:endColor="#6B3BE8"
+                android:startColor="#1E0D4A"
+                android:type="linear" />
+        </shape>
+    </item>
+
+    <!-- 左上角极淡的高光，避免画面发闷 -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerX="0.12"
+                android:centerY="0.06"
+                android:endColor="#00FFFFFF"
+                android:gradientRadius="320dp"
+                android:startColor="#14FFFFFF"
+                android:type="radial" />
+        </shape>
+    </item>
+
+</layer-list>

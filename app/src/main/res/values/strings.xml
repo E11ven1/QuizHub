@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">QuizHub</string>
+    <string name="tagline">知识问答 · 随时开练</string>
+    <string name="start_quiz">开始答题</string>
+    <string name="start_placeholder">题库正在准备中，敬请期待</string>
+    <string name="version_label">v%1$s · 项目骨架已就绪</string>
+</resources>
