@@ -91,7 +91,7 @@ docs/
 ├── CHANGELOG.md          开发日志（每个版本改了什么、修了什么）
 ├── INTRO.md              功能详细介绍
 ├── FOLDERS.md            本文件（目录说明）
-└── screenshots/          界面截图（README 引用）
+└── screenshots/          界面截图（历史存档，README 不再引用）
     ├── 01-home.png
     ├── 02-quiz-answer.png
     ├── 03-category.png

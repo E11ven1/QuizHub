@@ -60,22 +60,6 @@
 
 ---
 
-## 截图
-
-| 首页 | 答题（揭示答案后） |
-| --- | --- |
-| ![首页](docs/screenshots/01-home.png) | ![答题](docs/screenshots/02-quiz-answer.png) |
-
-| 二级分类 | 统计图表 |
-| --- | --- |
-| ![分类](docs/screenshots/03-category.png) | ![统计](docs/screenshots/05-stats-pie.png) |
-
-| PDF OCR 导入 | 图片题 |
-| --- | --- |
-| ![OCR](docs/screenshots/06-pdf-ocr.png) | ![图片题](docs/screenshots/07-image-question.png) |
-
----
-
 ## 技术栈
 
 | 项 | 选择 |
