@@ -45,6 +45,28 @@ object Model {
     val answerMode: String get() = setting(KEY_MODE, Rules.MODE_GROUP)
     val theme: String get() = setting(KEY_THEME, "system")
 
+    /** 练习时是否乱序出题 */
+    val shufflePractice: Boolean get() = settingInt("shuffle_practice", 0) == 1
+
+    fun setShufflePractice(v: Boolean) = putSetting("shuffle_practice", if (v) "1" else "0")
+
+    /** 开始练习：统一入口，按设置决定乱序 / 只刷错题。 */
+    fun startPractice(
+        bookId: Long,
+        groupId: Long,
+        mode: String,
+        batchN: Int,
+        onlyWrong: Boolean = false
+    ): Long {
+        val ids: List<Long> = when {
+            onlyWrong -> listWrong(bookId).map { it.question.id }
+            shufflePractice -> (if (groupId > 0) listQuestions(groupId) else listQuestionsByBook(bookId))
+                .map { it.id }.shuffled()
+            else -> emptyList()
+        }
+        return createSession(bookId, groupId, mode, batchN, if (onlyWrong) ids.shuffled() else ids)
+    }
+
     /** 题目字号缩放（85~130，默认 100） */
     val questionScale: Float get() = settingInt("q_scale_pct", 100).coerceIn(85, 130) / 100f
 
@@ -380,6 +402,18 @@ object Model {
             arrayOf(q.id.toString())
         )
         return true
+    }
+
+    /** 给某题追加一张「选项截图」，用于选项文本被 OCR 漏掉的题。 */
+    fun appendOptionImage(questionId: Long, path: String) {
+        val q = getQuestion(questionId) ?: return
+        val list = q.optionImages + path
+        Db.db.update(
+            "question",
+            ContentValues().apply { put("optionImages", JSONArray(list).toString()) },
+            "id=?",
+            arrayOf(questionId.toString())
+        )
     }
 
     /** 按顺序把一串答案写到「缺答案的题」上（从第 1 道缺答案的题开始）。 */

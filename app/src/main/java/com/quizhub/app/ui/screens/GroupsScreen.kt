@@ -1,4 +1,4 @@
-﻿package com.quizhub.app.ui.screens
+package com.quizhub.app.ui.screens
 
 import android.content.Context
 import android.view.Gravity
@@ -143,7 +143,7 @@ class GroupsScreen(nav: Nav, private val bookId: Long) : Screen(nav) {
     private fun start(groupId: Long) {
         Model.putSetting(Model.KEY_MODE, mode)
         Model.putSetting(Model.KEY_N, batchN.toString())
-        val sid = Model.createSession(bookId, groupId, mode, batchN)
+        val sid = Model.startPractice(bookId, groupId, mode, batchN)
         nav.push(QuizScreen(nav, sid))
     }
 }

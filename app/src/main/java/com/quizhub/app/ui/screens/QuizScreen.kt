@@ -234,6 +234,7 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
         titleView?.text = "第 ${index + 1}/${questions.size} 题"
         progress?.setProgressCompat(answers.size, true)
 
+
         val attempt = answers[q.id]
         val reveal = revealed.contains(q.id)
 
@@ -248,6 +249,17 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
             optionsBox?.addView(
                 Ui.text(ctx, "这道题没有选项，可能导入时解析失败。长按题干可编辑修正。", 13f, C.warn(ctx))
             )
+        }
+        // 用户补的「选项截图」：optionImages 里超出选项数的部分，整块显示在选项下方
+        for (extra in q.optionImages.drop(q.options.size)) {
+            val bmp = Images.load(extra) ?: continue
+            val iv = ImageView(ctx)
+            iv.setImageBitmap(bmp)
+            iv.adjustViewBounds = true
+            iv.scaleType = ImageView.ScaleType.FIT_CENTER
+            optionsBox?.addView(iv, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = ctx.dp(8f) })
         }
         startTimes.putIfAbsent(q.id, System.currentTimeMillis())
 
@@ -323,6 +335,29 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
             body.addView(stem)
         }
 
+        if (q.optionsIncomplete || q.options.size < 4) {
+            val hint = Ui.row(ctx)
+            hint.setPadding(0, ctx.dp(8f), 0, 0)
+            hint.addView(
+                Ui.text(ctx, "选项可能不全（OCR 漏了）", 11.5f, C.warn(ctx)),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            hint.addView(Ui.textButton(ctx, "补选项截图", C.primary(ctx)) {
+                nav.host.pickImageFiles { uris ->
+                    val uri = uris.firstOrNull() ?: return@pickImageFiles
+                    val path = Images.saveFromUri(ctx, uri)
+                    if (path == null) {
+                        Ui.toast(ctx, "图片保存失败")
+                        return@pickImageFiles
+                    }
+                    Model.appendOptionImage(q.id, path)
+                    Ui.toast(ctx, "已添加选项截图")
+                    nav.refresh()
+                }
+            })
+            body.addView(hint)
+        }
+
         if (q.imagePath.isNotBlank()) {
             val img = ImageView(ctx)
             val bmp = Images.load(q.imagePath)
@@ -385,6 +420,7 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
             }
         }
         card.addView(col)
+
 
         val attempt = answers[q.id]
         val reveal = revealed.contains(q.id)

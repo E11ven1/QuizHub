@@ -1,4 +1,4 @@
-﻿package com.quizhub.app.ui.screens
+package com.quizhub.app.ui.screens
 
 import android.content.Context
 import android.view.View
@@ -72,9 +72,17 @@ class BookScreen(nav: Nav, private val bookId: Long) : Screen(nav) {
         }
 
         body.addView(Ui.primaryButton(ctx, "整本练习 · 共 $questions 题") {
-            val sid = Model.createSession(bookId, 0L, Model.answerMode, Model.nPerBatch)
+            val sid = Model.startPractice(bookId, 0L, Model.answerMode, Model.nPerBatch)
             nav.push(QuizScreen(nav, sid))
         })
+
+        val wrongOfBook = Model.listWrong(bookId).size
+        if (wrongOfBook > 0) {
+            body.addView(Ui.secondaryButton(ctx, "只刷错题 · $wrongOfBook 题") {
+                val sid = Model.startPractice(bookId, 0L, Model.answerMode, Model.nPerBatch, onlyWrong = true)
+                nav.push(QuizScreen(nav, sid))
+            })
+        }
 
         val unfinished = Model.latestUnfinishedSession()?.takeIf { it.bookId == bookId }
         if (unfinished != null) {
@@ -121,7 +129,7 @@ class BookScreen(nav: Nav, private val bookId: Long) : Screen(nav) {
                 ctx, group.name,
                 listOf(
                     "开始练习" to {
-                        val sid = Model.createSession(bookId, group.id, Model.answerMode, Model.nPerBatch)
+                        val sid = Model.startPractice(bookId, group.id, Model.answerMode, Model.nPerBatch)
                         nav.push(QuizScreen(nav, sid))
                     },
                     "查看题目" to { nav.push(QListScreen(nav, bookId, group.id)) },

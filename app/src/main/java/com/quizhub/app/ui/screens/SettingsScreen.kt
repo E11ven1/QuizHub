@@ -68,6 +68,26 @@ class SettingsScreen(nav: Nav) : Screen(nav) {
         )
         body.addView(fontCard)
 
+        // 乱序出题
+        val shuffleCard = Ui.card(ctx, 14)
+        val sb = shuffleCard.getChildAt(0) as LinearLayout
+        sb.addView(Ui.text(ctx, "乱序出题", 14f, C.text(ctx)))
+        sb.addView(
+            Ui.text(ctx, "开启后整本/整组练习的题目顺序会打乱；错题重练始终乱序", 11.5f, C.text2(ctx))
+                .apply { setPadding(0, ctx.dp(4f), 0, 0) }
+        )
+        sb.addView(
+            Ui.segmented(ctx, listOf("关", "开"), if (Model.shufflePractice) 1 else 0) { i ->
+                Model.setShufflePractice(i == 1)
+                nav.refresh()
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = ctx.dp(10f) }
+            }
+        )
+        body.addView(shuffleCard)
+
         body.addView(Ui.sectionHeader(ctx, "练习"))
         val practiceCard = Ui.card(ctx, 14)
         val pb = practiceCard.getChildAt(0) as LinearLayout

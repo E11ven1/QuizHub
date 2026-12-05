@@ -640,6 +640,33 @@ object PdfBook {
             }
         }
 
+        // 2.7) 按「答案块」逐组对齐：答案区里通常每组/每章一段（`第X组`、`专项刷题二`、`实战演练一`）。
+        //     每组只用自己的那段，缺几道就缺几道，不会把别组的答案挪过来。
+        val blocks = collectAnswerBlocks(pages, answerStart)
+        if (blocks.size >= result.size && result.size >= 2) {
+            val close = result.indices.count { gi ->
+                val n = result[gi].questions.size
+                Math.abs(blocks[gi].size - n) <= maxOf(3, n / 4)
+            }
+            if (close >= (result.size * 3) / 4) {
+                val alt = result.toMutableList()
+                for (gi in result.indices) {
+                    val letters = blocks[gi]
+                    val n = result[gi].questions.size
+                    if (Math.abs(letters.size - n) > maxOf(3, n / 4)) continue
+                    var c = 0
+                    alt[gi] = result[gi].copy(questions = result[gi].questions.map { q ->
+                        if (q.answer < 0 && c < letters.size) q.copy(answer = letters[c++]) else q
+                    })
+                }
+                val altCount = alt.sumOf { g -> g.questions.count { it.answer >= 0 } }
+                val curCount = result.sumOf { g -> g.questions.count { it.answer >= 0 } }
+                if (altCount > curCount) {
+                    for (i in alt.indices) result[i] = alt[i]
+                }
+            }
+        }
+
         // 3) 题号映射兜底（个别文字版 PDF）
         if (result.sumOf { g -> g.questions.count { it.answer >= 0 } } == 0) {
             val map = extractAnswers(pages, answerStart)
@@ -656,6 +683,36 @@ object PdfBook {
             }
         }
         return result
+    }
+
+    /**
+     * 答案块：把答案区按「组 / 章」切成多段。
+     * 块头形如 `第X组`、`第X部分`、`专项刷题二`、`实战演练一`、`答案对照表`。
+     */
+    private fun collectAnswerBlocks(pages: List<String>, start: Int): List<List<Int>> {
+        if (start >= pages.size) return emptyList()
+        val blocks = ArrayList<MutableList<Int>>()
+        var cur: MutableList<Int>? = null
+        val head = Regex("""^(第[一二三四五六七八九十百\d]{1,3}[组部分]|专项|实战演练|练习[一二三四五六七八九十\d]|[一二三四五六七八九十]{1,3}、)""")
+        for (i in start until pages.size) {
+            for (raw in pages[i].split("\n")) {
+                val t = raw.trim()
+                if (t.isEmpty() || t.length > 60) continue
+                if (head.containsMatchIn(t) || t.contains("答案对照表")) {
+                    cur = ArrayList()
+                    blocks.add(cur!!)
+                }
+                val letters = lettersOf(t)
+                if (letters.size >= 2) {
+                    if (cur == null) {
+                        cur = ArrayList()
+                        blocks.add(cur!!)
+                    }
+                    cur.addAll(letters)
+                }
+            }
+        }
+        return blocks
     }
 
     /**
