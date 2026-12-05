@@ -7,7 +7,7 @@
 ```
 QuizHub/
 ├── app/            Android 应用模块（全部代码与资源）
-├── docs/           文档、截图、开发日志
+├── docs/           文档与开发日志
 ├── keystore/       测试签名与签名配置（不提交到 Git）
 ├── dist/           打包产物（APK，可选提交小体积说明）
 ├── gradle/         Gradle Version Catalog 与 wrapper
