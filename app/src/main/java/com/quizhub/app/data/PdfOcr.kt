@@ -23,8 +23,9 @@ object PdfOcr {
 
     private const val SCALE = 2.0f
     private const val MAX_WIDTH = 1600
-    private const val WORKERS = 4
-    private const val MAX_IN_FLIGHT = 5
+    // 低端机 2 线程、旗舰机最多 6 线程，避免小内存机型被并发位图撑爆
+    private val WORKERS = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+    private val MAX_IN_FLIGHT = WORKERS + 1
 
     /** 答案页的第二轮倍率：小字更清楚 */
     private val ANSWER_SCALES = floatArrayOf(2.6f, 3.2f)

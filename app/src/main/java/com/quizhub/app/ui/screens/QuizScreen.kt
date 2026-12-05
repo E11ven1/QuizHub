@@ -313,7 +313,7 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
         }
 
         if (q.stem.isNotBlank()) {
-            val stem = Ui.text(ctx, q.stem, 16.5f, C.text(ctx), false, 1.55f)
+            val stem = Ui.text(ctx, q.stem, 17.5f, C.text(ctx), false, 1.6f)
             stem.setPadding(0, ctx.dp(10f), 0, 0)
             stem.setOnLongClickListener {
                 nav.push(EditScreen(nav, q.id))
@@ -366,7 +366,7 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
         row.addView(letter, LinearLayout.LayoutParams(ctx.dp(28f), ctx.dp(28f)).apply {
             rightMargin = ctx.dp(12f)
         })
-        val text = Ui.text(ctx, option, 15f, C.text(ctx), false, 1.4f)
+        val text = Ui.text(ctx, option, 16f, C.text(ctx), false, 1.5f)
         row.addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         col.addView(row)
 

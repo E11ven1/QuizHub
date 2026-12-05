@@ -125,13 +125,21 @@ class AnswerFillerScreen(nav: Nav, private val bookId: Long) : Screen(nav) {
                         null
                     }
                     if (bitmap == null) continue
+                    // 小图先放大再识别，截图里的字号往往偏小
+                    val scaled = if (bitmap.width < 1200) {
+                        android.graphics.Bitmap.createScaledBitmap(
+                            bitmap, bitmap.width * 2, bitmap.height * 2, true
+                        )
+                    } else bitmap
                     val latch = CountDownLatch(1)
                     var text = ""
-                    Ocr.recognize(bitmap) { s ->
+                    Ocr.recognize(scaled) { s ->
                         text = s
                         latch.countDown()
                     }
                     latch.await(30, TimeUnit.SECONDS)
+                    if (scaled !== bitmap) scaled.recycle()
+                    bitmap.recycle()
                     sb.appendLine(text)
                 }
                 val all = sb.toString()
@@ -149,50 +157,39 @@ class AnswerFillerScreen(nav: Nav, private val bookId: Long) : Screen(nav) {
 
     // ---------- 识别结果 → 预览 → 应用 ----------
 
+    /**
+     * 识别结果先进预览页：有题号按题号对齐（按全书画序），没题号按顺序对齐，
+     * 用户在预览里逐题确认/改选后再写入。
+     */
     private fun previewAndApply(ctx: Context, text: String) {
+        val missing = Model.listMissingAnswers(bookId)
+        if (missing.isEmpty()) {
+            Ui.toast(ctx, "这本题库没有缺答案的题")
+            return
+        }
         val numbered = try {
             PdfBook.extractAnswers(listOf(text), 0)
         } catch (e: Exception) {
             emptyMap()
         }
-        val letterCount = text.count { it in 'A'..'H' && true } // 粗略计数
-        val missingCount = Model.listMissingAnswers(bookId).size
-        val total = Model.questionCount(bookId)
-
-        if (numbered.isNotEmpty()) {
-            Ui.confirm(
-                ctx,
-                "识别到 ${numbered.size} 个答案",
-                "按题号填入（题库共 $total 题，当前缺 $missingCount 题）。\n确认后覆盖对应题目的旧答案。",
-                "填入"
-            ) {
-                val n = Model.fillAnswersByNumber(bookId, numbered)
-                Ui.toast(ctx, "已补 $n 题")
-                nav.refresh()
-            }
+        val detected: List<Int> = if (numbered.isNotEmpty()) {
+            // 全书题目顺序 → 题号 = 序 + 1
+            val all = Model.listQuestionsByBook(bookId)
+            val order = HashMap<Long, Int>()
+            all.forEachIndexed { idx, q -> order[q.id] = idx + 1 }
+            missing.map { q -> numbered[order[q.id] ?: -1] ?: -1 }
         } else {
-            val seq = text
-                .replace(Regex("(?m)^\\s*\\d{1,3}\\s*[.、:：]\\s*"), "")
-                .filter { it in 'A'..'H' }
-            if (seq.length < 2) {
-                Ui.confirm(
-                    ctx, "没认出答案",
-                    "这段文字里没有成串的 A/B/C/D。\n可以把答案页截图后在「从图片识别答案」里再试，或改用批量粘贴。",
-                    "知道了"
-                ) {}
-                return
-            }
-            Ui.confirm(
-                ctx,
-                "识别到 ${seq.length} 个答案",
-                "没有题号，将按顺序填入缺答案的题目（缺 $missingCount 题）。\n确认后覆盖对应题目的旧答案。",
-                "按顺序填"
-            ) {
-                val n = Model.fillAnswersSequential(bookId, seq)
-                Ui.toast(ctx, "已补 $n 题")
-                nav.refresh()
-            }
+            text.filter { it in 'A'..'H' }.map { it - 'A' }
         }
+        if (detected.count { it >= 0 } < 2) {
+            Ui.confirm(
+                ctx, "没认出答案",
+                "这段文字里没有成串的 A/B/C/D。\n可以放大截图再试，或改用「批量粘贴答案」。",
+                "知道了"
+            ) {}
+            return
+        }
+        nav.push(AnswerPreviewScreen(nav, bookId, missing, detected))
     }
 
     // ---------- 工具 ----------
