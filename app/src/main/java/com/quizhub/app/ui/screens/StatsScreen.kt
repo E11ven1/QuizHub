@@ -1,4 +1,4 @@
-﻿package com.quizhub.app.ui.screens
+package com.quizhub.app.ui.screens
 
 import android.content.Context
 import android.graphics.drawable.GradientDrawable
@@ -25,6 +25,8 @@ class StatsScreen(nav: Nav) : Screen(nav) {
     override val showsBottomBar: Boolean = true
 
     private var exam = false
+    /** 统计天数（近 N 天），可在页面上切换 */
+    private var rangeDays = 7
 
     override fun createView(ctx: Context): View {
         val root = Ui.page(ctx)
@@ -49,7 +51,7 @@ class StatsScreen(nav: Nav) : Screen(nav) {
         val attempts = Model.allAttempts()
         val summary = Stats.summarize(attempts, exam)
         val avg = Stats.avgMs(attempts, Model.avgThresholdMs)
-        val daily = Stats.daily(attempts, 7)
+        val daily = Stats.daily(attempts, rangeDays)
 
         // 总览
         val card = Ui.card(ctx, 20)
@@ -72,9 +74,20 @@ class StatsScreen(nav: Nav) : Screen(nav) {
         cb.addView(row)
         body.addView(card)
 
-        // 近 7 天题量（柱状）
+        // 时间范围
+        val ranges = listOf(7, 30, 90)
+        val rangeSeg = Ui.segmented(ctx, listOf("近 7 天", "近 30 天", "近 90 天"), ranges.indexOf(rangeDays).coerceAtLeast(0)) { i ->
+            rangeDays = ranges[i]
+            nav.refresh()
+        }
+        rangeSeg.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = ctx.dp(12f) }
+        body.addView(rangeSeg)
+
+        // 近 N 天题量（柱状）
         val range = if (daily.isEmpty()) "" else "${daily.first().day} ~ ${daily.last().day}"
-        body.addView(Ui.sectionHeader(ctx, "近 7 天做题量", range))
+        body.addView(Ui.sectionHeader(ctx, "近 $rangeDays 天做题量", range))
         val barCard = Ui.card(ctx, 14)
         val bb = barCard.getChildAt(0) as LinearLayout
         val bar = BarChartView(ctx)
@@ -83,7 +96,7 @@ class StatsScreen(nav: Nav) : Screen(nav) {
         body.addView(barCard)
 
         // 近 7 天正确率（折线）
-        body.addView(Ui.sectionHeader(ctx, "近 7 天正确率", "共 ${daily.sumOf { it.correct }}/${daily.sumOf { it.count }} 题"))
+        body.addView(Ui.sectionHeader(ctx, "近 $rangeDays 天正确率", "共 ${daily.sumOf { it.correct }}/${daily.sumOf { it.count }} 题"))
         val lineCard = Ui.card(ctx, 14)
         val lb = lineCard.getChildAt(0) as LinearLayout
         val line = LineChartView(ctx)
@@ -138,9 +151,20 @@ class StatsScreen(nav: Nav) : Screen(nav) {
             )
             r.addView(Ui.text(ctx, Stats.percent(s.accuracy), 15f, C.primary(ctx), true))
             ib.addView(r)
+            val bookTone = when {
+                s.accuracy < 0.6 -> C.error(ctx)
+                s.accuracy < 0.8 -> C.warn(ctx)
+                else -> C.success(ctx)
+            }
+            ib.addView(
+                accuracyBar(ctx, s.accuracy.toFloat(), bookTone),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(6f)).apply {
+                    topMargin = ctx.dp(8f)
+                }
+            )
             ib.addView(
                 Ui.text(ctx, "${s.count} 次作答 · 答对 ${s.correct}", 11.5f, C.text2(ctx)).apply {
-                    setPadding(0, ctx.dp(5f), 0, 0)
+                    setPadding(0, ctx.dp(6f), 0, 0)
                 }
             )
             item.setOnClickListener { nav.push(BookScreen(nav, book.id)) }
@@ -154,25 +178,53 @@ class StatsScreen(nav: Nav) : Screen(nav) {
             val list = books.filter { it.categoryId in ids }.flatMap { Model.attemptsOfBook(it.id) }
             cat to list
         }.filter { it.second.isNotEmpty() }
-        if (catRows.isNotEmpty()) {
-            body.addView(Ui.sectionHeader(ctx, "按分类", "${catRows.size} 个分类"))
-            for ((cat, list) in catRows) {
-                val s = Stats.summarize(list, exam)
+        // 薄弱环节：有分类按分类（言语理解/数量关系/判断推理…），没分类就先按题库
+        val weakSource: List<Pair<String, List<Attempt>>> = if (catRows.isNotEmpty()) {
+            catRows.map { it.first.name to it.second }
+        } else {
+            bookRows.map { it.first.title to it.second }
+        }
+        if (weakSource.isNotEmpty()) {
+            // 按正确率从低到高排：越靠上越薄弱，配进度条一眼看出差距
+            val ranked = weakSource.map { it to Stats.summarize(it.second, exam) }.sortedBy { it.second.accuracy }
+            body.addView(
+                Ui.sectionHeader(
+                    ctx, "薄弱环节",
+                    if (catRows.isNotEmpty()) "按分类，越靠上越薄弱" else "按题库，越靠上越薄弱"
+                )
+            )
+            for ((pair, s) in ranked) {
+                val name = pair.first
+                val list = pair.second
+                val tone = when {
+                    s.accuracy < 0.6 -> Triple("薄弱", C.error(ctx), C.errorSoft(ctx))
+                    s.accuracy < 0.8 -> Triple("待加强", C.warn(ctx), C.warnSoft(ctx))
+                    else -> Triple("稳", C.success(ctx), C.successSoft(ctx))
+                }
                 val item = Ui.card(ctx, 14) { nav.push(BankScreen(nav)) }
                 val ib = item.getChildAt(0) as LinearLayout
                 val r = Ui.row(ctx)
                 r.addView(
-                    Ui.text(ctx, cat.name, 14.5f, C.text(ctx), true).apply { maxLines = 1 },
+                    Ui.text(ctx, name, 14.5f, C.text(ctx), true).apply { maxLines = 1 },
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 )
-                r.addView(Ui.text(ctx, Stats.percent(s.accuracy), 15f, C.primary(ctx), true))
+                r.addView(Ui.badge(ctx, tone.first, tone.second, tone.third))
+                val pct = Ui.text(ctx, Stats.percent(s.accuracy), 15f, tone.second, true)
+                pct.setPadding(ctx.dp(8f), 0, 0, 0)
+                r.addView(pct)
                 ib.addView(r)
+                ib.addView(
+                    accuracyBar(ctx, s.accuracy.toFloat(), tone.second),
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(8f)).apply {
+                        topMargin = ctx.dp(10f)
+                    }
+                )
                 ib.addView(
                     Ui.text(
                         ctx,
                         "${s.count} 次作答 · 答对 ${s.correct} · 平均每题 ${Stats.formatMs(Stats.avgMs(list, Model.avgThresholdMs))}",
                         11.5f, C.text2(ctx)
-                    ).apply { setPadding(0, ctx.dp(5f), 0, 0) }
+                    ).apply { setPadding(0, ctx.dp(6f), 0, 0) }
                 )
                 body.addView(item)
             }
@@ -219,6 +271,25 @@ class StatsScreen(nav: Nav) : Screen(nav) {
         }
 
         return root
+    }
+
+    /** 一条水平进度条：底轨 + 按比例的圆角填充。 */
+    private fun accuracyBar(ctx: Context, ratio: Float, color: Int): View {
+        val wrap = LinearLayout(ctx)
+        wrap.orientation = LinearLayout.HORIZONTAL
+        wrap.background = GradientDrawable().apply {
+            cornerRadius = ctx.dp(4f).toFloat()
+            setColor(C.surface2(ctx))
+        }
+        val fillWeight = (ratio * 100f).coerceIn(1f, 100f)
+        val fill = View(ctx)
+        fill.background = GradientDrawable().apply {
+            cornerRadius = ctx.dp(4f).toFloat()
+            setColor(color)
+        }
+        wrap.addView(fill, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, fillWeight))
+        wrap.addView(View(ctx), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 100f - fillWeight))
+        return wrap
     }
 
     /** 2026-12-04 → 12/04 */

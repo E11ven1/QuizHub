@@ -3,13 +3,17 @@
     [Parameter(Mandatory = $true)][string]$Out,
     [int]$Scale = 2200,
     [int]$From = 1,
-    [int]$To = 0
+    [int]$To = 0,
+    [string]$Rect = '',
+    [int]$Passes = 1
 )
 
 # 电脑端 OCR：PDF 逐页渲染 -> Windows 自带中文识别 -> 输出与手机端一致的 ===PAGE=== 分页文本
 # 依赖只有 Windows 自带的 Windows.Data.Pdf 与 Windows.Media.Ocr（语言包 zh-Hans-CN）。
-# 用法：.\ocr-pages.ps1 -Pdf "D:\书.pdf" -Out "D:\ocr_pages.txt" [-Scale 2200] [-From 1] [-To 0]
-
+#
+# 参数：
+#   -Rect "0.05,0.10,0.90,0.60"  只识别页面上这一块（x,y,w,h 都是 0~1 的比例），默认整页
+#   -Passes 2                    每页识别两遍（第二遍放大 18%），取文字更多的那一遍，减少漏字
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -44,26 +48,47 @@ $lang = New-Object Windows.Globalization.Language 'zh-Hans-CN'
 $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang)
 if ($null -eq $engine) { throw 'no Chinese OCR language pack (Settings > Time & Language > Language > Chinese > OCR)' }
 
+# 页面广告/二维码说明行的过滤：这类字不是题目内容
+$noiseLine = [regex]'(打开\s*.*APP|扫一扫|扫描.*二维码|二维码|粉笔\s*APP|仅限.*学员|内部资料)'
+# 纯符号/乱码行（二维码、图标被认成的杂字）比例过高时丢弃
+function Test-Garbage([string]$line) {
+    if ($line.Length -lt 2) { return $false }
+    $good = 0
+    foreach ($c in $line.ToCharArray()) {
+        if ([char]::IsLetterOrDigit($c)) { $good++ }
+    }
+    return ($good -lt [Math]::Ceiling($line.Length * 0.4))
+}
+
+$rectParts = @()
+if ($Rect) {
+    $rectParts = $Rect.Split(',') | ForEach-Object { [double]($_ -as [string]) }
+    if ($rectParts.Count -ne 4) { throw 'Rect 格式应为 "x,y,w,h"（0~1 的比例），例如 0.05,0.1,0.9,0.6' }
+    $rx = [Math]::Max(0.0, [Math]::Min(1.0, $rectParts[0]))
+    $ry = [Math]::Max(0.0, [Math]::Min(1.0, $rectParts[1]))
+    $rw = [Math]::Max(0.05, [Math]::Min(1.0 - $rx, $rectParts[2]))
+    $rh = [Math]::Max(0.05, [Math]::Min(1.0 - $ry, $rectParts[3]))
+}
+
 $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($Pdf)) ([Windows.Storage.StorageFile])
 $doc = Await ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($file)) ([Windows.Data.Pdf.PdfDocument])
 $total = $doc.PageCount
 $first = [Math]::Max(1, $From)
 $last = if ($To -le 0) { $total } else { [Math]::Min($To, $total) }
-Write-Host "PDF pages: $total, OCR $first..$last, width $Scale"
+$passCount = [Math]::Max(1, [Math]::Min(4, $Passes))
+Write-Host "PDF pages: $total, OCR $first..$last, width $Scale, passes $passCount"
+if ($Rect) { Write-Host "region: x=$rx y=$ry w=$rw h=$rh" }
 
-$sb = New-Object System.Text.StringBuilder
-$sw = [System.Diagnostics.Stopwatch]::StartNew()
-for ($i = $first; $i -le $last; $i++) {
-    $page = $doc.GetPage($i - 1)
+function Invoke-PageOcr($page, [int]$width, $rect) {
     $stream = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
     $opts = New-Object Windows.Data.Pdf.PdfPageRenderOptions
-    $opts.DestinationWidth = $Scale
+    $opts.DestinationWidth = $width
+    if ($null -ne $rect) { $opts.SourceRect = $rect }
     AwaitAction ($page.RenderToStreamAsync($stream, $opts))
     $stream.Seek(0)
     $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
     $bmp = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
     $res = Await ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])
-
     $items = @()
     foreach ($line in $res.Lines) {
         $words = @($line.Words)
@@ -72,9 +97,39 @@ for ($i = $first; $i -le $last; $i++) {
         $text = (($words | ForEach-Object { $_.Text }) -join '')
         $items += [pscustomobject]@{ Top = [double]$r.Top; Left = [double]$r.Left; Text = $text }
     }
+    $bmp.Dispose()
+    $stream.Dispose()
+    return $items
+}
+
+$sb = New-Object System.Text.StringBuilder
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
+for ($i = $first; $i -le $last; $i++) {
+    $page = $doc.GetPage($i - 1)
+    $sourceRect = $null
+    if ($Rect) {
+        $sourceRect = New-Object Windows.Foundation.Rect(
+            ($rx * $page.Size.Width), ($ry * $page.Size.Height),
+            ($rw * $page.Size.Width), ($rh * $page.Size.Height))
+    }
+
+    # 多遍识别：两遍的行取并集（同一行只留更长的那份），漏认的行能互相补
+    $merged = @{}
+    for ($p = 0; $p -lt $passCount; $p++) {
+        $w = [int]($Scale * (1 + 0.18 * $p))
+        foreach ($it in (Invoke-PageOcr $page $w $sourceRect)) {
+            $key = ($it.Text -replace '[^\p{L}\p{N}]', '')
+            if ($key.Length -lt 1) { continue }
+            if (-not $merged.ContainsKey($key) -or $merged[$key].Text.Length -lt $it.Text.Length) {
+                $merged[$key] = $it
+            }
+        }
+    }
+    $best = @($merged.Values)
+
     $tol = [Math]::Max(8, $Scale * 0.006)
     $rows = @()
-    foreach ($it in ($items | Sort-Object Top, Left)) {
+    foreach ($it in ($best | Sort-Object Top, Left)) {
         if ($rows.Count -gt 0 -and [Math]::Abs($it.Top - $rows[-1].Top) -le $tol) {
             $rows[-1].Parts += $it
         }
@@ -84,15 +139,18 @@ for ($i = $first; $i -le $last; $i++) {
     }
     $lineList = @()
     foreach ($row in $rows) {
-        $parts = @($row.Parts | Sort-Object Left | ForEach-Object { $_.Text })
-        $lineList += (($parts -join ' ').Trim())
+        $text = ((@($row.Parts | Sort-Object Left | ForEach-Object { $_.Text })) -join ' ').Trim()
+        if ($text -eq '') { continue }
+        # Windows OCR 常把小数点认成间隔号：4·34 -> 4.34（题号 3·内容 不受影响，点在数字之间才换）
+        $text = [regex]::Replace($text, '(?<=\d)·(?=\d)', '.')
+        if ($noiseLine.IsMatch($text)) { continue }
+        if (Test-Garbage $text) { continue }
+        $lineList += $text
     }
     $pageText = ($lineList -join "`n")
     [void]$sb.AppendLine('===PAGE===')
     [void]$sb.AppendLine($pageText.Trim())
 
-    $bmp.Dispose()
-    $stream.Dispose()
     $page.Dispose()
 
     if ($i % 10 -eq 0 -or $i -eq $last) {
