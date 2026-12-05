@@ -20,3 +20,4 @@ dist/*.apk
 # 桌面工具构建中间产物
 tools/desktop-ocr/.classes/
 tools/desktop-ocr/.lib/
+tools/desktop-ocr/out/

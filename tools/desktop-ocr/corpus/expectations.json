@@ -1,9 +1,21 @@
 ﻿{
+    "changshi-300":  {
+                         "groups":  30,
+                         "questions":  298,
+                         "answers":  298,
+                         "letters":  300
+                     },
     "judge-夸夸刷":  {
                       "groups":  17,
                       "questions":  494,
                       "answers":  422,
                       "letters":  422
+                  },
+    "luoji-500":  {
+                      "groups":  50,
+                      "questions":  500,
+                      "answers":  500,
+                      "letters":  500
                   },
     "shuju-300":  {
                       "groups":  30,
@@ -11,6 +23,12 @@
                       "answers":  288,
                       "letters":  300
                   },
+    "shuliang-300":  {
+                         "groups":  30,
+                         "questions":  299,
+                         "answers":  299,
+                         "letters":  300
+                     },
     "verbal-600":  {
                        "groups":  60,
                        "questions":  600,

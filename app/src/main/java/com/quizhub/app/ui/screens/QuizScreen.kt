@@ -28,6 +28,7 @@ import com.quizhub.app.ui.C
 import com.quizhub.app.ui.Images
 import com.quizhub.app.ui.Nav
 import com.quizhub.app.ui.Screen
+import com.quizhub.app.ui.ScratchView
 import com.quizhub.app.ui.Ui
 import com.quizhub.app.ui.dp
 
@@ -61,6 +62,12 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
     private var progress: LinearProgressIndicator? = null
     private var prevBtn: MaterialButton? = null
     private var nextBtn: MaterialButton? = null
+
+    /** 草算层：打开后手指在题面上画线 */
+    private var scratch: ScratchView? = null
+    private var scratchBar: View? = null
+    private var scratchOn = false
+    private var scratchBtn: TextView? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val timerTick = object : Runnable {
@@ -114,7 +121,29 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
             body,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         )
-        page.addView(pane, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        // 题目区 + 草算层：草算打开时手指画线，题目照样可见
+        val stack = FrameLayout(ctx)
+        stack.addView(
+            pane,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        val scratchView = ScratchView(ctx)
+        scratchView.visibility = View.GONE
+        scratch = scratchView
+        stack.addView(
+            scratchView,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        val scratchTools = scratchToolbar(ctx)
+        scratchTools.visibility = View.GONE
+        scratchBar = scratchTools
+        stack.addView(
+            scratchTools,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END
+            ).apply { topMargin = ctx.dp(8f); rightMargin = ctx.dp(12f) }
+        )
+        page.addView(stack, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         val qBox = Ui.column(ctx)
         questionBox = qBox
@@ -158,8 +187,32 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
         bar.addView(timerView)
 
         bar.addView(Ui.icon(ctx, R.drawable.ic_grid, C.text2(ctx), 22) { showAnswerCard(ctx) })
+        scratchBtn = Ui.textButton(ctx, "草算", C.text2(ctx)) { toggleScratch(ctx) }
+        bar.addView(scratchBtn)
         bar.addView(Ui.textButton(ctx, "交卷", C.primary(ctx)) { submit(ctx) })
         return bar
+    }
+
+    /** 草算打开时浮在右上角的两个小按钮：清除 / 退出 */
+    private fun scratchToolbar(ctx: Context): View {
+        val bar = Ui.row(ctx)
+        bar.background = GradientDrawable().apply {
+            cornerRadius = ctx.dp(18f).toFloat()
+            setColor(C.surface(ctx))
+            setStroke(ctx.dp(1f), C.border(ctx))
+        }
+        bar.setPadding(ctx.dp(6f), ctx.dp(2f), ctx.dp(6f), ctx.dp(2f))
+        bar.addView(Ui.textButton(ctx, "清除", C.text2(ctx)) { scratch?.clear() })
+        bar.addView(Ui.textButton(ctx, "退出", C.primary(ctx)) { toggleScratch(ctx) })
+        return bar
+    }
+
+    private fun toggleScratch(ctx: Context) {
+        scratchOn = !scratchOn
+        scratch?.visibility = if (scratchOn) View.VISIBLE else View.GONE
+        scratchBar?.visibility = if (scratchOn) View.VISIBLE else View.GONE
+        scratchBtn?.setTextColor(if (scratchOn) C.primary(ctx) else C.text2(ctx))
+        if (!scratchOn) scratch?.clear()
     }
 
     private fun progressBar(ctx: Context): View {
@@ -175,6 +228,8 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
     }
 
     private fun renderQuestion(ctx: Context, scrollTop: Boolean) {
+        // 换题就把草算清空，避免上一题的笔迹留在新题上
+        if (scratchOn) scratch?.clear()
         val q = questions[index]
         titleView?.text = "第 ${index + 1}/${questions.size} 题"
         progress?.setProgressCompat(answers.size, true)
