@@ -49,7 +49,7 @@ object PdfBook {
         outline: List<OutlineEntry>,
         padOptions: Boolean = false
     ): Result {
-        val clean = pages.map { TextCleaner.clean(it) }
+        val clean = stripRunningHeaders(pages.map { TextCleaner.clean(it) })
         val answerStart = findAnswerStart(clean)
 
         val tocEnd = tocEndPage(clean, answerStart)
@@ -70,8 +70,18 @@ object PdfBook {
         // 有些书只切出两三个巨大的组（标题被误认/漏认）：组内题号反复从 1 重启，
         // 就按题号重启点再拆一次，避免「一个组 100 多题」。
         groups = splitOversizedGroups(groups)
-        // 页眉没认到场次的（整本就剩「未分组·N」），用目录名按顺序兜底命名
-        groups = nameGroupsFromToc(groups, parseTocTitles(pages, tocEnd))
+        // 目录：组数和目录条目数一致时，直接按目录顺序命名（不改分组，只改名）
+        val tocTitles = parseTocTitles(pages, tocEnd)
+        if (tocTitles.size >= 2 && tocTitles.size == groups.size) {
+            val auto = Regex("""^(未分组|第 \d+ 组)(·\d+)?$""")
+            groups = groups.mapIndexed { i, g ->
+                if (auto.matches(g.name)) g.copy(name = tocTitles[i]) else g
+            }
+        }
+        // 讲义类书籍：页面顶部就是节标题，按首现顺序给自动编号的组改名
+        groups = nameGroupsFromHeaders(groups, pages, tocEnd)
+        // 还剩下的（未分组·N / 第 N 组），用目录名按顺序兜底命名
+        groups = nameGroupsFromToc(groups, tocTitles)
 
         // 只有「真的有答案区」才回填：书里出现过「答案」字样，或答案区位于全书后 40%。
         // 否则解析正文里零散的 A/B/C/D 会被误当答案，宁可留空让用户补。
@@ -283,25 +293,125 @@ object PdfBook {
             .replace(Regex("""\s{2,}"""), " ")
             .trim()
 
-    /** 没有章节标题：优先用 Parser 自带的分组；只有一个组时按题号重置再切。 */
+    /**
+     * 去掉每页顶部的书名/章节页眉：这些行在书中高频重复，
+     * 如果留在正文里会被拼进上一题的选项或题干（跨页题尤其明显）。
+     */
+    private fun stripRunningHeaders(pages: List<String>): List<String> {
+        if (pages.size < 4) return pages
+        val tops = pages.map { p ->
+            p.split("\n").map { it.trim() }.firstOrNull { l -> l.length in 4..30 && l.first().isLetter() }
+        }
+        val bases = tops.map { h -> h?.substringBefore("（")?.substringBefore("(")?.trim() ?: "" }
+        val freq = HashMap<String, Int>()
+        for (b in bases) if (b.length >= 4) freq[b] = (freq[b] ?: 0) + 1
+        val threshold = (pages.size * 0.3).toInt().coerceAtLeast(3)
+        val running = freq.filter { it.value >= threshold }.keys
+        if (running.isEmpty()) return pages
+        return pages.map { p ->
+            p.split("\n").filterNot { line ->
+                val t = line.trim()
+                t.length in 4..40 && running.any { t.startsWith(it) && t.length - it.length <= 8 }
+            }.joinToString("\n")
+        }
+    }
+    /**
+     * 通用「页眉标题」分组命名（讲义类）：
+     * 每页顶部不是节标题就是书名；书名出现频率极高，先按频率剔掉，
+     * 再用「该组第一题所在页的标题」命名，同一标题多次出现时补（一）（二）。
+     */
+    private fun nameGroupsFromHeaders(
+        groups: List<ParsedGroup>,
+        pages: List<String>,
+        tocEnd: Int = 0
+    ): List<ParsedGroup> {
+        if (groups.size < 2 || pages.isEmpty()) return groups
+        val plain = pages.map { Parser.toHalf(it).replace(Regex("""\s"""), "") }
+        // 每页候选标题（第一行里最像标题的一行）
+        val pageHead = pages.map { p ->
+            val lines = p.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+            lines.take(3).firstOrNull { l ->
+                l.length in 6..30 && l.first().isLetter() && l.none { it in "0123456789" } &&
+                    !l.contains("答案") && !l.contains("解析")
+            }
+        }
+        val pageCands = pages.map { p ->
+            val lines = p.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+            lines.take(4).filter { l ->
+                l.length in 6..30 && l.first().isLetter() && l.none { it in "0123456789" } &&
+                    !l.contains("答案") && !l.contains("解析")
+            }
+        }
+        // 统计所有候选标题行的「基名」出现次数：真页眉会重复出现（但不像书名那样满书都是）
+        val freq = HashMap<String, Int>()
+        for (cands in pageCands) {
+            for (c in cands.map { it.substringBefore("（").substringBefore("(").trim() }) {
+                if (c.length >= 4) freq[c] = (freq[c] ?: 0) + 1
+            }
+        }
+        val threshold = (pages.size * 0.35).toInt().coerceAtLeast(2)
+        fun isTitle(b: String?): Boolean =
+            !b.isNullOrBlank() && b.length >= 4 && (freq[b] ?: 0) in 2..threshold &&
+                !b.contains(Regex("""[。，；：？！,;:?]"""))
+
+        val auto = Regex("""^(未分组|第 \d+ 组)(·\d+)?$""")
+        val counts = HashMap<String, Int>()
+        var cursor = 0
+        return groups.map { g ->
+            if (!auto.matches(g.name)) return@map g
+            val probe = Parser.toHalf(g.questions.firstOrNull()?.stem ?: "").replace(Regex("""\s"""), "").take(10)
+            val startPage = if (probe.length >= 5) {
+                (cursor until pages.size).firstOrNull { plain[it].contains(probe) }
+                    ?: (maxOf(0, cursor - 5)..minOf(pages.size - 1, cursor + 5)).firstOrNull { plain[it].contains(probe) }
+                    ?: -1
+            } else -1
+            if (startPage >= 0) cursor = startPage
+            // 从该页往后 3 页里找第一个「节标题」
+            var name: String? = null
+            if (startPage >= 0) {
+                for (k in startPage..minOf(pages.size - 1, startPage + 3)) {
+                    val hit = pageCands[k].firstOrNull { l ->
+                        isTitle(l.substringBefore("（").substringBefore("(").trim())
+                    }
+                    if (hit != null) {
+                        name = hit
+                        break
+                    }
+                }
+            }
+            if (name == null) return@map g
+            val base = name.substringBefore("（").substringBefore("(").trim()
+            val n = (counts[base] ?: 0) + 1
+            counts[base] = n
+            g.copy(name = base + "（" + chineseNum(n) + "）")
+        }
+    }
     /**
      * 从目录页抽取章节名（通用）：目录里带「第X场 / 第X部分 / 第X章 / 第X单元 / 专项刷题N」的行。
      * 页眉识别失败时用它按顺序给组命名，避免整本书都叫「未分组·N」。
      */
     private fun parseTocTitles(pages: List<String>, tocEnd: Int): List<String> {
-        if (tocEnd <= 0) return emptyList()
-        val title = Regex("""^.{0,16}第[一二三四五六七八九十百\d]{1,3}(场|部分|章|单元|节|篇)|^.{0,16}专[项項]刷[题題]""")
         val out = ArrayList<String>()
-        for (i in 0 until minOf(tocEnd, pages.size)) {
+        val marker = Regex("""^.{0,16}第[一二三四五六七八九十百\d]{1,3}(场|部分|章|单元|节|篇)|^.{0,16}专[项項]刷[题題]""")
+        // 通用目录行：标题（可含点线引导）+ 页码，例：语句表达高分必刷难题（一）……… 1
+        val tocLine = Regex("""^(.{3,28}?)[.．·…\s]{2,}(\d{1,3})\s*$""")
+        val limit = if (tocEnd > 0) minOf(tocEnd, pages.size) else minOf(6, pages.size)
+        for (i in 0 until limit) {
             for (raw in pages[i].split("\n")) {
                 val line = TextCleaner.stripLeadingJunk(raw).trim()
-                if (line.length !in 3..30) continue
-                if (!title.containsMatchIn(line)) continue
-                // 去掉行尾的点线与页码
-                val name = line.replace(Regex("""[.．·…\s]+\d{1,3}\s*$"""), "")
-                    .replace(Regex("""^[^\u4e00-\u9fffA-Za-z0-9]+"""), "")
-                    .trim()
-                if (name.length !in 3..18) continue
+                if (line.length !in 3..40) continue
+                val name = when {
+                    tocLine.matches(line) -> {
+                        val m = tocLine.find(line)!!
+                        m.groupValues[1]
+                    }
+                    marker.containsMatchIn(line) ->
+                        line.replace(Regex("""[.．·…\s]+\d{1,3}\s*$"""), "")
+                    else -> continue
+                }
+                .replace(Regex("""^[^\u4e00-\u9fffA-Za-z0-9]+"""), "")
+                .trim()
+                if (name.length !in 3..20) continue
                 if (name.contains(Regex("""[，。；：、,;:！？]"""))) continue
                 out.add(name)
             }
@@ -338,6 +448,56 @@ object PdfBook {
             val clean = title.trimEnd('·', ' ', ',', '，', '、', ';', '；')
             g.copy(name = clean + suffix)
         }
+    }
+
+    /**
+     * 正文里出现目录名（如「语句表达高分必刷难题（二）」）就是新一节开始：
+     * 上一节到此结束，本节从下一个题号 1 开始。页眉重复出现的同名标题只算一次。
+     */
+    private fun groupsFromTocTitles(
+        pages: List<String>,
+        titles: List<String>,
+        answerStart: Int
+    ): List<ParsedGroup> {
+        if (titles.size < 2) return emptyList()
+        val norm = titles.map { TextCleaner.normalizeTitle(it) }
+        val body = StringBuilder()
+        val sections = ArrayList<Pair<String, StringBuilder>>()
+        var current = StringBuilder()
+        var currentName = ""
+        var started = 0
+        for (i in 0 until minOf(answerStart, pages.size)) {
+            val lines = pages[i].split("\n")
+            for ((li, raw0) in lines.withIndex()) {
+                val raw = raw0.trim()
+                if (raw.isEmpty()) continue
+                val key = TextCleaner.normalizeTitle(TextCleaner.stripLeadingJunk(raw))
+                val idx = norm.indexOfFirst { it.isNotEmpty() && (key == it || (key.length >= 6 && it.contains(key)) || (it.length >= 6 && key.contains(it))) }
+                if (idx >= 0 && raw.length <= 30) {
+                    started++
+                    // 第一次出现算真正的节标题；后面同名的多半是页眉，跳过
+                    if (sections.any { it.first == titles[idx] }) continue
+                    if (current.isNotBlank()) sections.add(currentName to current)
+                    current = StringBuilder()
+                    currentName = titles[idx]
+                    continue
+                }
+                current.append(raw).append('\n')
+            }
+        }
+        if (current.isNotBlank()) sections.add(currentName to current)
+        val out = ArrayList<ParsedGroup>()
+        for ((name, sb) in sections) {
+            val parsed = try {
+                Parser.parse(sb.toString())
+            } catch (e: Exception) {
+                continue
+            }
+            val flat = parsed.groups.flatMap { it.questions }
+            if (flat.isEmpty()) continue
+            out.add(ParsedGroup(name.ifBlank { "未分组" }, flat))
+        }
+        return out
     }
 
     /** 组内题号反复从 1 重启时，按重启点把大组拆开。 */
