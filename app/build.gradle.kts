@@ -20,8 +20,8 @@ android {
         applicationId = "com.quizhub.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.1.0-test8"
+        versionCode = 18
+        versionName = "1.1.0-test9"
 
         vectorDrawables {
             useSupportLibrary = true

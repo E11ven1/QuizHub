@@ -301,11 +301,14 @@ object PdfBook {
         // 书里真的印了「第一组 / 第二组」小标题时，组名直接用它，前面补场次
         val realGroup = Regex("""^第[一二三四五六七八九十百\d]{1,3}组$""")
         val runHead = Regex("""第([一二三四五六七八九十百\d]{1,3})([场组])""")
-        // 每页的页眉候选（去掉行首 `|`、`L` 这类 OCR 噪点）
+        // 每页的页眉候选（去掉行首 `|`、`L` 这类 OCR 噪点）。
+        // 优先认「第X场」，否则「第一组」这种组标题会被当成页眉，场次名就丢了。
+        val fieldHead = Regex("""第[一二三四五六七八九十百\d]{1,3}场""")
         val pageHead = pages.map { p ->
-            p.split("\n")
-                .map { TextCleaner.stripLeadingJunk(it) }
-                .firstOrNull { it.length in 4..26 && runHead.containsMatchIn(it) }
+            val lines = p.split("\n").map { TextCleaner.stripLeadingJunk(it) }
+                .filter { it.length in 4..26 }
+            lines.firstOrNull { fieldHead.containsMatchIn(it) }
+                ?: lines.firstOrNull { runHead.containsMatchIn(it) }
         }
         // 每个场次用正文页眉投票选出最干净的写法（TOC 页不参与投票，免得把「…， 17」算进去）。
         // 注意：不同系列会共用同一个编号（`中心理解第二场` / `逻辑填空第二场`），
@@ -350,7 +353,8 @@ object PdfBook {
                 bestName[key] = mergeVariants(map, freq, bookLen)
             }
         }
-        val plain = pages.map { it.replace(Regex("""\s"""), "") }
+        // 统一全角/半角再比对：题干里的「（2026国考）」归一成 "(2026国考)"，才能在原页文本里找到
+        val plain = pages.map { Parser.toHalf(it).replace(Regex("""\s"""), "") }
         val headers = arrayOfNulls<String>(groups.size)
         val explicit = BooleanArray(groups.size)
         // 题目按顺序排，页码只会往后走：从上一组的页码开始找，避免同文不同页时匹配错
@@ -359,7 +363,7 @@ object PdfBook {
             val isRealGroup = realGroup.matches(g.name)
             if (!autoName.matches(g.name) && !isRealGroup) continue
             val first = g.questions.firstOrNull() ?: continue
-            val probe = first.stem.replace(Regex("""\s"""), "").take(10)
+            val probe = Parser.toHalf(first.stem).replace(Regex("""\s"""), "").take(10)
             if (probe.length < 6) continue
             val from = cursor
             val startPage = (from until pages.size).firstOrNull { plain[it].contains(probe) }
@@ -367,7 +371,7 @@ object PdfBook {
                 ?: continue
             cursor = startPage
             // 这一组跨的几页都看一眼页眉，取出现最多的那个（单页 OCR 偶尔会把「分析」认错）
-            val lastQ = g.questions.last().stem.replace(Regex("""\s"""), "").take(10)
+            val lastQ = Parser.toHalf(g.questions.last().stem).replace(Regex("""\s"""), "").take(10)
             val endPage = if (lastQ.length >= 6) {
                 (startPage until pages.size).firstOrNull { plain[it].contains(lastQ) } ?: startPage
             } else startPage

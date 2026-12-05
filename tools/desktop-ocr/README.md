@@ -17,6 +17,15 @@ PDF ──(Windows 自带 PDF 渲染)──> 每页图片 ──(Windows 自带�
 
 ## 用法
 
+### 最简：拖进去就行
+
+把 PDF 文件**拖到 `转换.bat` 上**（或双击 `转换.bat` 后粘贴 PDF 路径），等它跑完：
+
+- 同目录会生成同名 `.json`（例如 `资料分析300题.json`）
+- 把 JSON 传到手机 → App「题库 → ＋ → 题库文件」→ 选中它 → 确认导入
+
+### 命令行
+
 ```powershell
 cd tools\desktop-ocr
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
