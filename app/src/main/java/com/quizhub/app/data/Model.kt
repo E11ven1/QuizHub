@@ -45,6 +45,11 @@ object Model {
     val answerMode: String get() = setting(KEY_MODE, Rules.MODE_GROUP)
     val theme: String get() = setting(KEY_THEME, "system")
 
+    /** 题目字号缩放（85~130，默认 100） */
+    val questionScale: Float get() = settingInt("q_scale_pct", 100).coerceIn(85, 130) / 100f
+
+    fun setQuestionScale(pct: Int) = putSetting("q_scale_pct", pct.coerceIn(85, 130).toString())
+
     /** 平均用时阈值（毫秒），0 表示不限制。 */
     val avgThresholdMs: Long get() = settingInt(KEY_TIMEOUT_MIN, 5).coerceAtLeast(0) * 60_000L
 
@@ -347,20 +352,34 @@ object Model {
     /** 补一个答案：写回 answer 并刷新状态。 */
     fun fillAnswer(questionId: Long, answer: Int) {
         val q = getQuestion(questionId) ?: return
-        val status = if (q.options.size >= 2 && answer in q.options.indices) {
-            Question.STATUS_NORMAL
-        } else {
-            Question.STATUS_NEEDS_FIX
+        writeAnswer(Db.db, q, answer)
+    }
+
+    /**
+     * 写入一道题的答案。
+     * 选项文本被 OCR 漏掉时（常见：只有 A/B/C），答案落在 D 上就补一个占位选项，
+     * 这样题目至少能作答；选项文本之后可以在编辑页补。
+     */
+    private fun writeAnswer(db: android.database.sqlite.SQLiteDatabase, q: Question, ans: Int): Boolean {
+        var opts = q.options
+        var incomplete = q.optionsIncomplete
+        if (ans in 0..7 && ans >= opts.size) {
+            opts = (0..ans).map { ('A' + it).toString() }
+            incomplete = true
         }
-        Db.db.update(
+        if (opts.size < 2 || ans !in opts.indices) return false
+        db.update(
             "question",
             ContentValues().apply {
-                put("answer", answer)
-                put("status", status)
+                put("options", JSONArray(opts).toString())
+                put("optionsIncomplete", if (incomplete) 1 else 0)
+                put("answer", ans)
+                put("status", Question.STATUS_NORMAL)
             },
             "id=?",
-            arrayOf(questionId.toString())
+            arrayOf(q.id.toString())
         )
+        return true
     }
 
     /** 按顺序把一串答案写到「缺答案的题」上（从第 1 道缺答案的题开始）。 */
@@ -371,18 +390,7 @@ object Model {
         Db.tx { db ->
             for ((i, ch) in chars.withIndex()) {
                 val q = targets.getOrNull(i) ?: break
-                val ans = ch - 'A'
-                if (ans >= q.options.size) continue
-                db.update(
-                    "question",
-                    ContentValues().apply {
-                        put("answer", ans)
-                        put("status", Question.STATUS_NORMAL)
-                    },
-                    "id=?",
-                    arrayOf(q.id.toString())
-                )
-                applied++
+                if (writeAnswer(db, q, ch - 'A')) applied++
             }
         }
         return applied
@@ -395,17 +403,7 @@ object Model {
         Db.tx { db ->
             for ((num, ans) in map) {
                 val q = all.getOrNull(num - 1) ?: continue
-                if (ans !in q.options.indices) continue
-                db.update(
-                    "question",
-                    ContentValues().apply {
-                        put("answer", ans)
-                        put("status", Question.STATUS_NORMAL)
-                    },
-                    "id=?",
-                    arrayOf(q.id.toString())
-                )
-                applied++
+                if (writeAnswer(db, q, ans)) applied++
             }
         }
         return applied

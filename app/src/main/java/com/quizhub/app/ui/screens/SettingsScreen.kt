@@ -1,4 +1,4 @@
-﻿package com.quizhub.app.ui.screens
+package com.quizhub.app.ui.screens
 
 import android.content.Context
 import android.view.Gravity
@@ -48,6 +48,25 @@ class SettingsScreen(nav: Nav) : Screen(nav) {
             }
         )
         body.addView(themeCard)
+
+        // 题目字号：答题页题干/选项按这里的比例缩放
+        val fontCard = Ui.card(ctx, 14)
+        val fb = fontCard.getChildAt(0) as LinearLayout
+        fb.addView(Ui.text(ctx, "题目字号", 14f, C.text(ctx)))
+        val scales = listOf(90, 100, 110, 125)
+        val curPct = (Model.questionScale * 100).toInt()
+        fb.addView(
+            Ui.segmented(ctx, listOf("小", "标准", "大", "特大"), scales.indexOfFirst { it >= curPct }.coerceAtLeast(0)) { i ->
+                Model.setQuestionScale(scales[i])
+                Ui.toast(ctx, "题目字号已设为「${listOf("小", "标准", "大", "特大")[i]}」")
+                nav.refresh()
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = ctx.dp(10f) }
+            }
+        )
+        body.addView(fontCard)
 
         body.addView(Ui.sectionHeader(ctx, "练习"))
         val practiceCard = Ui.card(ctx, 14)
