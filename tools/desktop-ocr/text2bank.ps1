@@ -4,30 +4,56 @@
     [string]$Title = ''
 )
 
-# 文字稿 → 题库 JSON（标准模板）
+# 文字稿 / OCR 分页稿 → 题库 JSON（标准模板）
 #
-#   .\text2bank.ps1 -Text "D:\书-文字整理稿.txt" [-Out out.json] [-Title 书名]
+#   .\text2bank.ps1 -Text "D:\书.txt" [-Out out.json] [-Title 书名]
 #
-# 适用于「已经是纯文字」的稿子（OCR 后的文本、人工整理的文字稿都行）。
 # 规则：
-#   · 章节：第X章/第X节/第X部分/拔高刷题X/专项刷题X/一、二、 开头的独立短行
-#   · 题目：行首 `1.` `2、` `3．`
-#   · 选项：行首 `A.` `B、` `C．` `D.`，折行会拼回上一项
-#   · 答案：可选，`答案：C` 或题干末尾 `【答案】C`
+#   · 章节：独立短行，以 第X章/节/部分、拔高刷题X、专项刷题X、一、二、 开头
+#   · 题目：行首 `1.` `2、` `3．` `4·`；行内被拼进来的题号也会拆开
+#   · 选项：行首 `A.` `B、` `C．` `D·`，折行自动拼回上一项
+#   · 答案：可选，`答案：C` / `【答案】C`
+#   · 噪声：===PAGE===、纯页码、全文重复 ≥10 次的短行（页眉/页脚/水印）自动丢弃
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path $Text)) { throw "找不到文件：$Text" }
 if (-not $Out) { $Out = [System.IO.Path]::ChangeExtension($Text, '.json') }
 if (-not $Title) { $Title = [System.IO.Path]::GetFileNameWithoutExtension($Text) }
 
-$lines = Get-Content $Text -Encoding UTF8
-$sectionRe = [regex]("^(第[一二三四五六七八九十百\d]{1,4}[章节部分篇]|拔高刷题.*|专项刷题.*|[一二三四五六七八九十]{1,3}、.{0,20})$")
-$qRe = [regex]("^\s*(\d{1,3})\s*[.．、]\s*(.*)$")
-$optRe = [regex]("^\s*([A-Da-d])\s*[.．、]\s*(.*)$")
-$ansRe = [regex]("答案\s*[:：]?\s*([A-Da-d])")
+$raw = Get-Content $Text -Encoding UTF8
+
+# 1) 噪声统计（页眉页脚）
+$repeat = @{}
+foreach ($l in $raw) {
+    $s = $l.Trim()
+    if ($s.Length -ge 3 -and $s.Length -le 40) { $repeat[$s] = ($repeat[$s] + 1) }
+}
+$noise = @{}
+foreach ($k in $repeat.Keys) { if ($repeat[$k] -ge 10) { $noise[$k] = $true } }
+
+# 2) 清噪声 + 拆行内题号
+$lines = New-Object System.Collections.ArrayList
+foreach ($l in $raw) {
+    $s = $l.Trim()
+    if ($s -eq '') { continue }
+    if ($s -match '^===PAGE===$') { continue }
+    if ($s -match '^\d{1,3}$') { continue }
+    if ($noise.ContainsKey($s)) { continue }
+    # 行内题号：把 "……结尾。3.下一题" 拆成两行
+    $sp = [regex]::Replace($s, '(?<=[。！？；：”」）\)])\s*(\d{1,3})\s*[.．、·]\s*(?=[^\d])', "`n`$1.")
+    foreach ($p in ($sp -split "`n")) {
+        $q = $p.Trim()
+        if ($q -ne '') { [void]$lines.Add($q) }
+    }
+}
+
+$sectionRe = [regex]'^(第[一二三四五六七八九十百\d]{1,4}[章节部分篇]|拔高刷题.*|专项刷题.*|[一二三四五六七八九十]{1,3}、.{0,20})$'
+$qRe = [regex]'^\s*(\d{1,3})\s*[.．、·]\s*(.*)$'
+$optRe = [regex]'^\s*([A-Da-d])\s*[.．、·]\s*(.*)$'
+$ansRe = [regex]'答案\s*[:：]?\s*([A-Da-d])'
 
 $groups = New-Object System.Collections.ArrayList
-$cur = $null
-$q = $null
+$script:cur = $null
+$script:q = $null
 
 function New-Group([string]$name) {
     $g = [pscustomobject]@{ name = $name; questions = New-Object System.Collections.ArrayList }
@@ -47,40 +73,34 @@ function Flush-Question {
             $ans = [int][char]$letter - [int][char]'A'
         }
         [void]$script:cur.questions.Add([pscustomobject]@{
-            stem = $stem
-            options = $opts
-            answer = $ans
-            answerLetter = $letter
-            analysis = ''
-            status = if ($ans -ge 0 -and $opts.Count -ge 2) { 'normal' } else { 'needs_fix' }
-            optionsIncomplete = ($opts.Count -lt 4)
-        })
+                stem              = $stem
+                options           = $opts
+                answer            = $ans
+                answerLetter      = $letter
+                analysis          = ''
+                status            = $(if ($ans -ge 0 -and $opts.Count -ge 2) { 'normal' } else { 'needs_fix' })
+                optionsIncomplete = ($opts.Count -lt 4)
+            })
     }
     $script:q = $null
 }
 
-$sectionName = ''
-foreach ($raw in $lines) {
-    $line = $raw.Trim()
-    if ($line -eq '') { continue }
-
-    if ($line.Length -le 30 -and $sectionRe.IsMatch($line) -and -not $qRe.IsMatch($line)) {
+foreach ($line in $lines) {
+    if (-not $qRe.IsMatch($line) -and $line.Length -le 30 -and $sectionRe.IsMatch($line)) {
         Flush-Question
-        $sectionName = $line
-        $script:cur = New-Group $sectionName
+        $script:cur = New-Group $line
         continue
     }
     if ($null -eq $script:cur) {
-        $sectionName = '未分组'
-        $script:cur = New-Group $sectionName
+        $script:cur = New-Group '未分组'
     }
 
     $m = $qRe.Match($line)
     if ($m.Success) {
         Flush-Question
         $script:q = [pscustomobject]@{
-            stem = New-Object System.Collections.ArrayList
-            options = New-Object System.Collections.ArrayList
+            stem        = New-Object System.Collections.ArrayList
+            options     = New-Object System.Collections.ArrayList
             answerMatch = ''
         }
         if ($m.Groups[2].Value) { [void]$script:q.stem.Add($m.Groups[2].Value) }
@@ -110,16 +130,20 @@ foreach ($raw in $lines) {
 }
 Flush-Question
 
+# 目录页里也会出现章节名：把没有题目的空组丢掉，避免「拔高刷题一」出现两次
+$kept = @()
+foreach ($g in $groups) {
+    if (@($g.questions).Count -gt 0) {
+        $kept += [pscustomobject]@{ name = $g.name; questions = @($g.questions) }
+    }
+}
 $book = [pscustomobject]@{
-    title = $Title
+    title       = $Title
     sourcePages = 0
-    groups = @($groups | ForEach-Object {
-            [pscustomobject]@{ name = $_.name; questions = @($_.questions) }
-        })
+    groups      = $kept
 }
 ($book | ConvertTo-Json -Depth 8) | Set-Content $Out -Encoding UTF8
 
-$total = ($book.groups | ForEach-Object { @($_.questions).Count } | Measure-Object -Sum).Sum
-$with4 = 0
-foreach ($g in $book.groups) { foreach ($q2 in $g.questions) { if (@($q2.options).Count -ge 4) { $with4++ } } }
+$total = 0; $with4 = 0
+foreach ($g in $book.groups) { foreach ($qq in $g.questions) { $total++; if (@($qq.options).Count -ge 4) { $with4++ } } }
 Write-Host ("组 {0}  题 {1}  四选项 {2}  文件 {3}" -f $book.groups.Count, $total, $with4, $Out)

@@ -795,3 +795,15 @@ PDF ─ Windows.Data.Pdf 渲染 ─ Windows.Media.Ocr(zh-Hans-CN) ─ 分页文�
 
 ### 3. 版本
 - versionCode 36 / 1.1.0-test27
+
+---
+
+## tools — 文字稿转换器增强（未打包 APK）
+
+- `text2bank.ps1` 重写：
+  - 题号/选项分隔符支持 `·`（OCR 常见）
+  - 行内题号自动拆行
+  - 自动去 `===PAGE===`、纯页码、全文重复 ≥10 次的页眉/页脚行
+  - 丢掉 0 题的空组（目录页同名标题导致）
+- `ocr-pages.ps1` 新增 `-SkipHeader / -SkipFooter`：按版面位置裁掉每页开头/末尾若干行（借鉴 PyMuPDF 的做法）
+- 实测：整理稿 15 组/300 题/300 四选项；原始 OCR 分页稿 15 组/286 题

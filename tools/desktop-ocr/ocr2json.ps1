@@ -5,6 +5,8 @@
     [int]$Scale = 2200,
     [int]$Passes = 1,
     [string]$Rect = '',
+    [int]$SkipHeader = 0,
+    [int]$SkipFooter = 0,
     [switch]$KeepOcr
 )
 
@@ -20,7 +22,7 @@ if (-not $Title) { $Title = $pdfName }
 $ocr = [System.IO.Path]::ChangeExtension($Out, '.ocr.txt')
 
 Write-Host "== 1/2 OCR：$Pdf"
-& (Join-Path $here 'ocr-pages.ps1') -Pdf $Pdf -Out $ocr -Scale $Scale -Passes $Passes -Rect $Rect
+& (Join-Path $here 'ocr-pages.ps1') -Pdf $Pdf -Out $ocr -Scale $Scale -Passes $Passes -Rect $Rect -SkipHeader $SkipHeader -SkipFooter $SkipFooter
 
 Write-Host "== 2/2 解析成题库 JSON"
 $java = ''

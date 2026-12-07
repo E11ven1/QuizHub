@@ -5,7 +5,9 @@
     [int]$From = 1,
     [int]$To = 0,
     [string]$Rect = '',
-    [int]$Passes = 1
+    [int]$Passes = 1,
+    [int]$SkipHeader = 0,
+    [int]$SkipFooter = 0
 )
 
 # 电脑端 OCR：PDF 逐页渲染 -> Windows 自带中文识别 -> 输出与手机端一致的 ===PAGE=== 分页文本
@@ -165,6 +167,13 @@ for ($i = $first; $i -le $last; $i++) {
         if ($noiseLine.IsMatch($text)) { continue }
         if (Test-Garbage $text) { continue }
         $lineList += $text
+    }
+    # 按版面位置裁掉每页开头/末尾的若干行（页眉页脚），借鉴 PyMuPDF 的做法
+    if ($SkipHeader -gt 0 -or $SkipFooter -gt 0) {
+        $from = [Math]::Min($SkipHeader, $lineList.Count)
+        $to = $lineList.Count - [Math]::Min($SkipFooter, $lineList.Count - $from)
+        if ($to -lt $from) { $to = $from }
+        $lineList = @($lineList[$from..($to - 1)] | Where-Object { $_ })
     }
     $pageText = ($lineList -join "`n")
     [void]$sb.AppendLine('===PAGE===')
