@@ -7,7 +7,9 @@
     [string]$Rect = '',
     [int]$Passes = 1,
     [int]$SkipHeader = 0,
-    [int]$SkipFooter = 0
+    [int]$SkipFooter = 0,
+    [switch]$RetrySparse,
+    [double]$RetryFactor = 1.4
 )
 
 # 电脑端 OCR：PDF 逐页渲染 -> Windows 自带中文识别 -> 输出与手机端一致的 ===PAGE=== 分页文本
@@ -104,30 +106,18 @@ function Invoke-PageOcr($page, [int]$width, $rect) {
     return $items
 }
 
-$sb = New-Object System.Text.StringBuilder
-$sw = [System.Diagnostics.Stopwatch]::StartNew()
-for ($i = $first; $i -le $last; $i++) {
-    $page = $doc.GetPage($i - 1)
-    $sourceRect = $null
-    if ($Rect) {
-        $sourceRect = New-Object Windows.Foundation.Rect(
-            ($rx * $page.Size.Width), ($ry * $page.Size.Height),
-            ($rw * $page.Size.Width), ($rh * $page.Size.Height))
-    }
-
-    # 多遍识别：按坐标对齐——同一「行 + 横向位置」只留文字最全的那份，不同遍漏认的行互相补。
-    # 第 2 遍是放大渲染的，坐标要按倍率缩回第 1 遍的尺度才能对齐。
+function Get-PageText($page, [int]$baseScale, [int]$passN, $rect) {
     $all = @()
-    for ($p = 0; $p -lt $passCount; $p++) {
+    for ($p = 0; $p -lt $passN; $p++) {
         $k = 1 + 0.18 * $p
-        $w = [int]($Scale * $k)
-        foreach ($it in (Invoke-PageOcr $page $w $sourceRect)) {
+        $w = [int]($baseScale * $k)
+        foreach ($it in (Invoke-PageOcr $page $w $rect)) {
             $all += [pscustomobject]@{ Top = ($it.Top / $k); Left = ($it.Left / $k); Text = $it.Text }
         }
     }
     $all = @($all | Sort-Object Top, Left)
-    $yTol = [Math]::Max(8, $Scale * 0.006)
-    $xTol = [Math]::Max(12, $Scale * 0.01)
+    $yTol = [Math]::Max(8, $baseScale * 0.006)
+    $xTol = [Math]::Max(12, $baseScale * 0.01)
     $cells = @()
     foreach ($it in $all) {
         $placed = $false
@@ -135,7 +125,6 @@ for ($i = $first; $i -le $last; $i++) {
         for ($ci = 0; $ci -lt $cells.Count; $ci++) {
             $c = $cells[$ci]
             if ([Math]::Abs($it.Top - $c.Top) -le $yTol -and [Math]::Abs($it.Left - $c.Left) -le $xTol) {
-                # 只有「同一句话的两种写法」才算重复；位置很靠近但内容不同的两段都要留
                 $ck = ($c.Text -replace '[^\p{L}\p{N}]', '')
                 if ($key -eq $ck -or $ck.Contains($key) -or $key.Contains($ck)) {
                     if ($it.Text.Length -gt $c.Text.Length) { $c.Text = $it.Text }
@@ -148,7 +137,7 @@ for ($i = $first; $i -le $last; $i++) {
     }
     $best = @($cells)
 
-    $tol = [Math]::Max(8, $Scale * 0.006)
+    $tol = [Math]::Max(8, $baseScale * 0.006)
     $rows = @()
     foreach ($it in ($best | Sort-Object Top, Left)) {
         if ($rows.Count -gt 0 -and [Math]::Abs($it.Top - $rows[-1].Top) -le $tol) {
@@ -162,30 +151,71 @@ for ($i = $first; $i -le $last; $i++) {
     foreach ($row in $rows) {
         $text = ((@($row.Parts | Sort-Object Left | ForEach-Object { $_.Text })) -join ' ').Trim()
         if ($text -eq '') { continue }
-        # Windows OCR 常把小数点认成间隔号：4·34 -> 4.34（题号 3·内容 不受影响，点在数字之间才换）
         $text = [regex]::Replace($text, '(?<=\d)·(?=\d)', '.')
         if ($noiseLine.IsMatch($text)) { continue }
         if (Test-Garbage $text) { continue }
         $lineList += $text
     }
-    # 按版面位置裁掉每页开头/末尾的若干行（页眉页脚），借鉴 PyMuPDF 的做法
     if ($SkipHeader -gt 0 -or $SkipFooter -gt 0) {
         $from = [Math]::Min($SkipHeader, $lineList.Count)
         $to = $lineList.Count - [Math]::Min($SkipFooter, $lineList.Count - $from)
         if ($to -lt $from) { $to = $from }
         $lineList = @($lineList[$from..($to - 1)] | Where-Object { $_ })
     }
-    $pageText = ($lineList -join "`n")
-    [void]$sb.AppendLine('===PAGE===')
-    [void]$sb.AppendLine($pageText.Trim())
+    return (($lineList -join "`n").Trim())
+}
 
+$pageTexts = @{}
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
+for ($i = $first; $i -le $last; $i++) {
+    $page = $doc.GetPage($i - 1)
+    $sourceRect = $null
+    if ($Rect) {
+        $sourceRect = New-Object Windows.Foundation.Rect(
+            ($rx * $page.Size.Width), ($ry * $page.Size.Height),
+            ($rw * $page.Size.Width), ($rh * $page.Size.Height))
+    }
+    $pageTexts[$i] = Get-PageText $page $Scale $passCount $sourceRect
     $page.Dispose()
-
     if ($i % 10 -eq 0 -or $i -eq $last) {
         $min = [int]$sw.Elapsed.TotalMinutes
         $sec = [int]($sw.Elapsed.TotalSeconds % 60)
         Write-Host ("  done {0}/{1} ({2:00}:{3:00})" -f $i, $last, $min, $sec)
     }
+}
+
+# 稀疏页自动重识别：题号行明显少于中位数的页，用更高倍率 + 两遍再认一次，取更好的那版
+if ($RetrySparse) {
+    $headRe = [regex]'(?m)^\s*\d{1,3}\s*[.、．·]'
+    $counts = @{}
+    foreach ($k in $pageTexts.Keys) { $counts[$k] = $headRe.Matches($pageTexts[$k]).Count }
+    $vals = @($counts.Values | Sort-Object)
+    $median = if ($vals.Count -gt 0) { $vals[[int]($vals.Count / 2)] } else { 0 }
+    $thr = [Math]::Max(1, [int]($median * 0.5))
+    $retried = 0
+    for ($i = $first; $i -le $last; $i++) {
+        if ($counts[$i] -ge $thr) { continue }
+        $page = $doc.GetPage($i - 1)
+        $rect2 = $null
+        if ($Rect) {
+            $rect2 = New-Object Windows.Foundation.Rect(
+                ($rx * $page.Size.Width), ($ry * $page.Size.Height),
+                ($rw * $page.Size.Width), ($rh * $page.Size.Height))
+        }
+        $newText = Get-PageText $page ([int]($Scale * $RetryFactor)) 2 $rect2
+        $page.Dispose()
+        if ($headRe.Matches($newText).Count -gt $counts[$i]) {
+            $pageTexts[$i] = $newText
+            $retried++
+        }
+    }
+    Write-Host "  sparse retry: $retried page(s) improved (median heads $median, threshold $thr)"
+}
+
+$sb = New-Object System.Text.StringBuilder
+for ($i = $first; $i -le $last; $i++) {
+    [void]$sb.AppendLine('===PAGE===')
+    [void]$sb.AppendLine($pageTexts[$i].Trim())
 }
 $sb.ToString() | Set-Content -Path $Out -Encoding UTF8
 Write-Host "written: $Out"

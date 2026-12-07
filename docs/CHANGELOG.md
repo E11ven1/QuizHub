@@ -807,3 +807,22 @@ PDF ─ Windows.Data.Pdf 渲染 ─ Windows.Media.Ocr(zh-Hans-CN) ─ 分页文�
   - 丢掉 0 题的空组（目录页同名标题导致）
 - `ocr-pages.ps1` 新增 `-SkipHeader / -SkipFooter`：按版面位置裁掉每页开头/末尾若干行（借鉴 PyMuPDF 的做法）
 - 实测：整理稿 15 组/300 题/300 四选项；原始 OCR 分页稿 15 组/286 题
+
+---
+
+## v1.1.0-test28 — 打包发布（工具链更新）
+
+### 本轮改动（都是工具，App 功能无变化）
+- `md2bank.ps1`：Markdown 文字稿（`## **拔高刷题X**` + `**N.**` + `Ａ.选项`）→ 题库 JSON
+- `ocr-pages.ps1`：新增 `-RetrySparse`（题号稀疏页自动更高倍率重识别）
+- `text2bank.ps1`：题号序列/小数误判修复、选项块回收（上一题 8 选项 → 还给下一题）
+
+### 实测
+| 输入 | 结果 |
+| --- | --- |
+| 二期题本 Markdown（73 KB） | **15 组 / 300 题 / 四选项 300** |
+| 二期题本 PDF（75 页 OCR） | 15 组 / 285 题 / 四选项 261 |
+
+### 发版
+- versionCode 37 / 1.1.0-test28，签名 CN=QuizHub
+- 题库导出与 OCR 中间产物不进仓库（`.gitignore` 已排除）
