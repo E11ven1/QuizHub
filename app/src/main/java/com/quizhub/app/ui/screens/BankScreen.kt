@@ -109,29 +109,36 @@ class BankScreen(nav: Nav) : Screen(nav) {
         val wrap = Ui.column(ctx)
         val tops = Model.listTopCategories()
 
+        // 第一行只放「全部 / ＋ 一级」，分类放到下一行，避免分类挤在「全部」右边
         val row1 = Ui.row(ctx)
         row1.addView(Ui.chip(ctx, "全部", topId == 0L) {
             topId = 0L
             subId = 0L
             nav.refresh()
         })
-        for (t in tops) {
-            val chip = Ui.chip(ctx, t.name, topId == t.id) {
-                topId = t.id
-                subId = 0L
-                nav.refresh()
-            }
-            chip.setOnLongClickListener {
-                categoryActions(ctx, t)
-                true
-            }
-            row1.addView(chip)
-        }
         row1.addView(Ui.chip(ctx, "＋ 一级", false) { newCategory(ctx, 0L) })
-        val s1 = HorizontalScrollView(ctx)
-        s1.isHorizontalScrollBarEnabled = false
-        s1.addView(row1)
-        wrap.addView(s1)
+        wrap.addView(row1)
+
+        if (tops.isNotEmpty()) {
+            val rowTops = Ui.row(ctx)
+            for (t in tops) {
+                val chip = Ui.chip(ctx, t.name, topId == t.id) {
+                    topId = t.id
+                    subId = 0L
+                    nav.refresh()
+                }
+                chip.setOnLongClickListener {
+                    categoryActions(ctx, t)
+                    true
+                }
+                rowTops.addView(chip)
+            }
+            val s1 = HorizontalScrollView(ctx)
+            s1.isHorizontalScrollBarEnabled = false
+            s1.addView(rowTops)
+            s1.setPadding(0, ctx.dp(8f), 0, 0)
+            wrap.addView(s1)
+        }
 
         if (topId > 0) {
             val subs = Model.listSubCategories(topId)
