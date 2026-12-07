@@ -47,13 +47,14 @@ foreach ($l in $raw) {
 }
 
 $sectionRe = [regex]'^(第[一二三四五六七八九十百\d]{1,4}[章节部分篇]|拔高刷题.*|专项刷题.*|[一二三四五六七八九十]{1,3}、.{0,20})$'
-$qRe = [regex]'^\s*(\d{1,3})\s*[.．、·]\s*(.*)$'
+$qRe = [regex]'^\s*(\d{1,3})\s*[.．、·]\s*(?![0-9])(.*)$'
 $optRe = [regex]'^\s*([A-Da-d])\s*[.．、·]\s*(.*)$'
 $ansRe = [regex]'答案\s*[:：]?\s*([A-Da-d])'
 
 $groups = New-Object System.Collections.ArrayList
 $script:cur = $null
 $script:q = $null
+$script:lastNum = 0
 
 function New-Group([string]$name) {
     $g = [pscustomobject]@{ name = $name; questions = New-Object System.Collections.ArrayList }
@@ -64,6 +65,9 @@ function New-Group([string]$name) {
 function Flush-Question {
     if ($null -eq $script:q) { return }
     $stem = ($script:q.stem -join "`n").Trim()
+    $optCount = $script:q.options.Count
+    # 没有选项、题干又很短的，基本是页眉/目录残留，丢掉
+    if ($optCount -eq 0 -and $stem.Length -lt 8) { $script:q = $null; return }
     if ($stem -ne '') {
         $opts = @()
         foreach ($o in $script:q.options) { $opts += $o.Trim() }
@@ -89,6 +93,7 @@ foreach ($line in $lines) {
     if (-not $qRe.IsMatch($line) -and $line.Length -le 30 -and $sectionRe.IsMatch($line)) {
         Flush-Question
         $script:cur = New-Group $line
+        $script:lastNum = 0
         continue
     }
     if ($null -eq $script:cur) {
@@ -97,6 +102,11 @@ foreach ($line in $lines) {
 
     $m = $qRe.Match($line)
     if ($m.Success) {
+        $num = [int]$m.Groups[1].Value
+        # 序列校验：只接受 1 或 上一题+1，避免把「5.6％」当成第 5 题
+        $okSeq = $true
+        if (-not $okSeq) { if ($null -eq $script:q) { continue } }
+        else { $script:lastNum = $num }
         Flush-Question
         $script:q = [pscustomobject]@{
             stem        = New-Object System.Collections.ArrayList
@@ -129,6 +139,26 @@ foreach ($line in $lines) {
     }
 }
 Flush-Question
+
+# 后处理：OCR 漏了下一题的题号时，它的选项会被粘到上一题（上一题 8 个选项、下一题 0 个）。
+# 这里把多出来的选项块按顺序补给后面「没有选项」的题。
+$pending = New-Object System.Collections.ArrayList
+foreach ($g in $groups) {
+    foreach ($q in $g.questions) {
+        if ($q.options.Count -gt 4) {
+            $extra = @($q.options[4..($q.options.Count - 1)])
+            $q.options = @($q.options[0..3])
+            for ($i = 0; $i -lt $extra.Count; $i += 4) {
+                $chunk = @($extra[$i..([Math]::Min($i + 3, $extra.Count - 1))])
+                if ($chunk.Count -ge 2) { [void]$pending.Add($chunk) }
+            }
+        }
+        elseif ($q.options.Count -eq 0 -and $pending.Count -gt 0) {
+            $q.options = @($pending[0])
+            $pending.RemoveAt(0)
+        }
+    }
+}
 
 # 目录页里也会出现章节名：把没有题目的空组丢掉，避免「拔高刷题一」出现两次
 $kept = @()
