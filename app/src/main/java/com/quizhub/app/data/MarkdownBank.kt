@@ -38,11 +38,47 @@ object MarkdownBank {
         var optionImages = arrayOfNulls<String>(8)
         var inToc = false
         var started = false
+        // 答案区：题干里的「答案：C」或文末「## 参考答案」里的 1—5 ABCDE
+        var pendingAnswer = -1
+        val answerBySection = LinkedHashMap<String, MutableMap<Int, Char>>()
+        val globalAnswers = LinkedHashMap<Int, Char>()
+        var answerSection: MutableMap<Int, Char>? = null
+
+        fun recordAnswers(line: String, target: MutableMap<Int, Char>) {
+            var hit = false
+            Regex("""(\d{1,3})\s*[—\-~至一]\s*(\d{1,3})\s*[:：]?\s*([A-Ha-h]{1,20})""").findAll(line).forEach { m ->
+                val from = m.groupValues[1].toIntOrNull() ?: return@forEach
+                val to = m.groupValues[2].toIntOrNull() ?: return@forEach
+                val letters = m.groupValues[3].uppercase()
+                for ((k, ch) in letters.withIndex()) {
+                    val num = from + k
+                    if (num > to) break
+                    target[num] = ch
+                }
+                hit = true
+            }
+            Regex("""(?:^|[\s，,；;])(\d{1,3})\s*[.、：:]\s*([A-Ha-h])(?![A-Za-z])""").findAll(line).forEach { m ->
+                val num = m.groupValues[1].toIntOrNull() ?: return@forEach
+                target[num] = m.groupValues[2].uppercase()[0]
+                hit = true
+            }
+        }
 
         fun flushQuestion() {
             if (!started) return
-            val stemText = stem.joinToString("\n").trim()
+            var stemText = stem.joinToString("\n").trim()
             if (stemText.isNotBlank() || qImage.isNotBlank()) {
+                // 「答案：C」可能落在题干末尾，也可能被拼进最后一个选项，两处都找
+                val ansRe = Regex("""(?:【答案】|正确答案|参考答案|答案)\s*[:：]?\s*([A-Ha-h])(?![A-Za-z])""")
+                ansRe.find(stemText)?.let { m ->
+                    pendingAnswer = m.groupValues[1].uppercase()[0] - 'A'
+                    stemText = stemText.replace(m.value, "").trim()
+                }
+                for (i in options.indices) {
+                    val m = ansRe.find(options[i]) ?: continue
+                    pendingAnswer = m.groupValues[1].uppercase()[0] - 'A'
+                    options[i] = options[i].replace(m.value, "").trim()
+                }
                 // 选项只有图没有文字时，补一句占位，否则导入后会被当成“没有选项”
                 val opts = options.mapIndexed { i, s ->
                     val txt = s.trim()
@@ -52,12 +88,13 @@ object MarkdownBank {
                     } else txt
                 }
                 val imgs = optionImages.take(opts.size).map { it ?: "" }
+                val hasAnswer = pendingAnswer in opts.indices
                 quests.add(
                     ParsedQuestion(
                         stem = stemText,
                         options = opts,
-                        answer = -1,
-                        status = if (opts.size >= 2) Question.STATUS_NEEDS_FIX else Question.STATUS_NEEDS_FIX,
+                        answer = if (hasAnswer) pendingAnswer else -1,
+                        status = if (hasAnswer && opts.size >= 2) Question.STATUS_NORMAL else Question.STATUS_NEEDS_FIX,
                         optionsIncomplete = opts.size < 4,
                         imagePath = qImage,
                         optionImages = imgs,
@@ -70,6 +107,7 @@ object MarkdownBank {
             qImage = ""
             optionImages = arrayOfNulls(8)
             started = false
+            pendingAnswer = -1
         }
 
         fun flushGroup() {
@@ -94,15 +132,28 @@ object MarkdownBank {
                     continue
                 }
                 inToc = false
+                if (name.contains("答案")) {
+                    // 答案区开始：后面按 1—5 ABCDE / 1.A 2.B 解析，不再当题目
+                    flushGroup()
+                    val map = LinkedHashMap<Int, Char>()
+                    answerBySection[name] = map
+                    answerSection = map
+                    continue
+                }
                 if (name.isNotBlank()) {
                     flushGroup()
                     groupName = name
+                    answerSection = null
                 }
                 continue
             }
             if (inToc) {
                 if (line.startsWith("- ") || line.startsWith("* ")) continue
                 inToc = false
+            }
+            if (answerSection != null) {
+                recordAnswers(line, answerSection!!)
+                continue
             }
 
             // 独占一行的图片
@@ -155,7 +206,47 @@ object MarkdownBank {
         }
         flushGroup()
 
-        val clean = groups.filter { it.questions.isNotEmpty() }
+        var clean = groups.filter { it.questions.isNotEmpty() }
+
+        // 应用答案：先按分组名匹配答案区，再按顺序填
+        if (answerBySection.isNotEmpty()) {
+            fun norm(s: String) = s.replace(Regex("""[\s\*（()）【】\[\]]"""), "")
+                .replace("高分必刷难题", "").replace("答案", "")
+
+            val used = HashSet<String>()
+            clean = clean.map { g ->
+                val key = norm(g.name)
+                val sec = answerBySection.entries.firstOrNull { used.contains(it.key).not() && norm(it.key) == key }
+                if (sec == null) return@map g
+                used.add(sec.key)
+                g.copy(questions = g.questions.mapIndexed { i, q ->
+                    if (q.answer >= 0) return@mapIndexed q
+                    val ch = sec.value[i + 1]
+                    if (ch != null) {
+                        val idx = ch - 'A'
+                        if (idx in q.options.indices) q.copy(answer = idx, status = Question.STATUS_NORMAL) else q
+                    } else q
+                })
+            }
+            // 只有一个答案区、又没匹配上任何分组时，按全书顺序填
+            val leftover = answerBySection.entries.filter { used.contains(it.key).not() }
+            val seq = if (used.isEmpty() && answerBySection.size == 1) answerBySection.values.first() else leftover.firstOrNull()?.value
+            if (seq != null && seq.isNotEmpty()) {
+                var n = 0
+                clean = clean.map { g ->
+                    g.copy(questions = g.questions.map { q ->
+                        n++
+                        if (q.answer >= 0) return@map q
+                        val ch = seq[n]
+                        if (ch != null) {
+                            val idx = ch - 'A'
+                            if (idx in q.options.indices) q.copy(answer = idx, status = Question.STATUS_NORMAL) else q
+                        } else q
+                    })
+                }
+            }
+        }
+
         return ParsedBook("Markdown 题库", 0, clean)
     }
 
