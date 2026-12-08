@@ -117,6 +117,10 @@ class BankScreen(nav: Nav) : Screen(nav) {
             nav.refresh()
         })
         row1.addView(Ui.chip(ctx, "＋ 一级", false) { newCategory(ctx, 0L) })
+        // 没选一级时也能直接建二级：先选归属的一级，再输入名字
+        if (topId == 0L && tops.isNotEmpty()) {
+            row1.addView(Ui.chip(ctx, "＋ 二级", false) { newSubUnderAll(ctx, tops) })
+        }
         wrap.addView(row1)
 
         if (tops.isNotEmpty()) {
@@ -196,6 +200,23 @@ class BankScreen(nav: Nav) : Screen(nav) {
             }
         })
         Ui.sheetActions(ctx, category.name, items)
+    }
+
+    /** 全部状态下新建二级：先选一级，再输名字。 */
+    private fun newSubUnderAll(ctx: Context, tops: List<com.quizhub.app.data.Category>) {
+        Ui.sheetActions(
+            ctx, "选择二级分类的上级",
+            tops.map { c -> c.name to { askSubName(ctx, c.id) } }
+        )
+    }
+
+    private fun askSubName(ctx: Context, parentId: Long) {
+        Ui.input(ctx, "新建二级分类", "分类名称") { name ->
+            if (name.isNotBlank()) {
+                Model.addCategory(name, parentId)
+                nav.refresh()
+            }
+        }
     }
 
     private fun newCategory(ctx: Context, parentId: Long) {

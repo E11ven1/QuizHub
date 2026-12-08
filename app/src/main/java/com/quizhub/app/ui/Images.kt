@@ -45,6 +45,31 @@ object Images {
         }
     }
 
+    /** 下载网络图片（Markdown 题库里的图片地址），返回本地路径；失败返回 null。 */
+    fun download(ctx: Context, url: String): String? {
+        if (url.isBlank()) return null
+        if (!url.startsWith("http", ignoreCase = true)) return null
+        return try {
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 15000
+            conn.readTimeout = 20000
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 QuizHub")
+            conn.instanceFollowRedirects = true
+            if (conn.responseCode !in 200..299) return null
+            val ext = when {
+                url.contains(".png", true) -> "png"
+                url.contains(".webp", true) -> "webp"
+                else -> "jpg"
+            }
+            val target = File(dir(ctx), "md_${System.currentTimeMillis()}_${(0..999).random()}.$ext")
+            conn.inputStream.use { input -> target.outputStream().use { out -> input.copyTo(out) } }
+            conn.disconnect()
+            if (target.length() > 0) target.absolutePath else null
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     fun delete(path: String) {
         if (path.isBlank()) return
         try {

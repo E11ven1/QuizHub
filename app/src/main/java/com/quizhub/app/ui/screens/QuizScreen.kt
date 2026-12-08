@@ -414,6 +414,7 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
                 iv.setImageBitmap(bmp)
                 iv.adjustViewBounds = true
                 iv.scaleType = ImageView.ScaleType.FIT_CENTER
+                iv.maxHeight = ctx.dp(260f)
                 col.addView(iv, LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { topMargin = ctx.dp(8f) })

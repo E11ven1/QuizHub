@@ -39,6 +39,8 @@ class ImportScreen(nav: Nav) : Screen(nav) {
     private var sourceLabel: String = ""
     private var bookTitle: String = ""
     private var categoryId: Long = 0L
+    private var topCatId: Long = 0L
+    private var subCatId: Long = 0L
     private var groupMode: Int = 0 // 0=按目录 1=按固定题数 2=按目录再切成每组 N 题
     private var perGroup: Int = 30
     /** 「目录 + 每组 N 题」用的题数，默认 10（资料分析/言语理解那种一组 10 题） */
@@ -97,6 +99,13 @@ class ImportScreen(nav: Nav) : Screen(nav) {
                 "从网页、Word、微信里复制题目，粘贴进来即可切题",
                 "粘贴文本"
             ) { pasteText(ctx) }
+        )
+        body.addView(
+            sourceCard(
+                ctx, R.drawable.ic_doc, "导入 Markdown 题库（.md）",
+                "原生 md：## 分组、**1.** 题目、A. 选项、![图](链接) 自动下载",
+                "选择 .md"
+            ) { pickMarkdown(ctx) }
         )
         body.addView(
             sourceCard(
@@ -188,10 +197,16 @@ class ImportScreen(nav: Nav) : Screen(nav) {
         body.addView(titleEdit)
 
         body.addView(Ui.sectionHeader(ctx, "归入分类"))
-        val catLabel = if (categoryId > 0) "分类：${Model.categoryName(categoryId)}" else "不分类 · 点击选择"
+        val catLabel = when {
+            subCatId > 0 -> "分类：${Model.categoryName(topCatId)} / ${Model.categoryName(subCatId)}"
+            topCatId > 0 -> "分类：${Model.categoryName(topCatId)}（可再选二级）"
+            else -> "不分类 · 点击选择"
+        }
         body.addView(Ui.secondaryButton(ctx, catLabel) {
-            CategoryPicker.pick(ctx, categoryId) { id ->
-                categoryId = id
+            CategoryPicker.pickTwoLevel(ctx, topCatId, subCatId) { top, sub ->
+                topCatId = top
+                subCatId = sub
+                categoryId = if (sub > 0) sub else top
                 nav.refresh()
             }
         })
@@ -519,6 +534,32 @@ class ImportScreen(nav: Nav) : Screen(nav) {
                 }
                 if (book.questionCount == 0) throw IllegalStateException("文件里没有题目")
                 PreviewData(book, "文件 · ${book.questionCount} 题")
+            }
+        }
+    }
+
+    /** 导入 Markdown：解析题目/选项/图片 → 下载图片 → 进预览 */
+    private fun pickMarkdown(ctx: Context) {
+        nav.host.pickDocument(arrayOf("text/markdown", "text/plain", "*/*")) { uri ->
+            if (uri == null) return@pickDocument
+            parseInBackground(ctx, "正在解析 Markdown…") {
+                val text = readText(ctx, uri)
+                if (text.isBlank()) throw IllegalStateException("文件是空的")
+                val parsed = com.quizhub.app.data.MarkdownBank.parse(text)
+                if (parsed.questionCount == 0) throw IllegalStateException("没解析出题目，检查 md 格式（## 分组、**1.** 题目、A. 选项）")
+                val sources = com.quizhub.app.data.MarkdownBank.imageSources(parsed)
+                var withImages = parsed
+                var imgInfo = ""
+                if (sources.isNotEmpty()) {
+                    val map = HashMap<String, String>()
+                    for (u in sources) {
+                        com.quizhub.app.ui.Images.download(ctx, u)?.let { map[u] = it }
+                    }
+                    withImages = com.quizhub.app.data.MarkdownBank.applyLocalImages(parsed, map)
+                    imgInfo = " · 图片 ${map.size}/${sources.size}"
+                }
+                val name = fileNameOf(uri, ctx).substringBeforeLast('.').ifBlank { "Markdown 题库" }
+                PreviewData(withImages, "Markdown · ${withImages.questionCount} 题$imgInfo")
             }
         }
     }
