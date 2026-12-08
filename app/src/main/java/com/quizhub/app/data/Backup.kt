@@ -47,6 +47,15 @@ object Backup {
         return root.toString()
     }
 
+    /** 合并导入：保留现有数据，按同名/同题去重后并入。 */
+    fun mergeJson(text: String): BackupMerge.Result {
+        val root = JSONObject(text.trim().removePrefix("\uFEFF"))
+        require(root.optString("app") == "QuizHub") { "不是 QuizHub 的备份文件" }
+        val tables = root.optJSONObject("tables")
+            ?: throw IllegalStateException("旧版备份不支持合并导入，请用「覆盖导入」")
+        return BackupMerge.import(tables)
+    }
+
     fun importJson(text: String): Result {
         val root = JSONObject(text.trim().removePrefix("\uFEFF"))
         require(root.optString("app") == "QuizHub") { "不是 QuizHub 的备份文件" }

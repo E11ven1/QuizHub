@@ -217,18 +217,37 @@ class SettingsScreen(nav: Nav) : Screen(nav) {
     private fun restore(ctx: Context) {
         nav.host.pickDocument(arrayOf("application/json", "text/plain", "*/*")) { uri ->
             if (uri == null) return@pickDocument
-            Ui.confirm(ctx, "从备份恢复", "当前所有数据会被备份文件覆盖，确定继续？", danger = true) {
-                try {
-                    val text = nav.host.contentResolver.openInputStream(uri)?.use {
-                        it.readBytes().toString(Charsets.UTF_8)
-                    } ?: ""
-                    val r = Backup.importJson(text)
-                    Ui.toast(ctx, "导入完成：$r")
-                    nav.switchTab(0)
-                } catch (e: Exception) {
-                    Ui.toast(ctx, "恢复失败：${e.message}")
-                }
+            val text = try {
+                nav.host.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
+            } catch (e: Exception) {
+                Ui.toast(ctx, "读取失败：${e.message}")
+                return@pickDocument
             }
+            Ui.sheetActions(
+                ctx, "选择导入方式",
+                listOf(
+                    "覆盖导入（清空现有数据）" to {
+                        Ui.confirm(ctx, "覆盖导入", "当前所有数据会被备份文件覆盖，确定继续？", danger = true) {
+                            try {
+                                val r = Backup.importJson(text)
+                                Ui.toast(ctx, "导入完成：$r")
+                                nav.switchTab(0)
+                            } catch (e: Exception) {
+                                Ui.toast(ctx, "导入失败：${e.message}")
+                            }
+                        }
+                    },
+                    "合并导入（保留现有，按题库/题目去重）" to {
+                        try {
+                            val r = Backup.mergeJson(text)
+                            Ui.toast(ctx, "合并完成：$r")
+                            nav.switchTab(0)
+                        } catch (e: Exception) {
+                            Ui.toast(ctx, "合并失败：${e.message}")
+                        }
+                    }
+                )
+            )
         }
     }
 }
