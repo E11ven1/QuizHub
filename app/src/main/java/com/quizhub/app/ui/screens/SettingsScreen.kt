@@ -127,9 +127,9 @@ class SettingsScreen(nav: Nav) : Screen(nav) {
         body.addView(Ui.sectionHeader(ctx, "数据"))
         val dataCard = Ui.card(ctx, 14)
         val db = dataCard.getChildAt(0) as LinearLayout
-        db.addView(settingRow(ctx, "导出备份", "导出为 JSON 文件，含全部题库与记录") { export(ctx) })
+        db.addView(settingRow(ctx, "导出全部数据", "题库 + 分组 + 题目（含图片）+ 作答记录 + 错题本 + 分类 + 设置") { export(ctx) })
         db.addView(Ui.divider(ctx))
-        db.addView(settingRow(ctx, "从备份恢复", "覆盖当前数据，请谨慎操作") { restore(ctx) })
+        db.addView(settingRow(ctx, "导入数据（覆盖）", "选一个备份 JSON，覆盖当前全部数据") { restore(ctx) })
         db.addView(Ui.divider(ctx))
         db.addView(settingRow(ctx, "清空所有数据", "删除全部题库、作答与错题", danger = true) {
             Ui.confirm(ctx, "清空所有数据", "所有题库、作答记录、错题本都会被删除，且无法恢复。建议先导出备份。", danger = true) {
@@ -222,8 +222,8 @@ class SettingsScreen(nav: Nav) : Screen(nav) {
                     val text = nav.host.contentResolver.openInputStream(uri)?.use {
                         it.readBytes().toString(Charsets.UTF_8)
                     } ?: ""
-                    val books = Backup.importJson(text)
-                    Ui.toast(ctx, "恢复完成：$books 本题库")
+                    val r = Backup.importJson(text)
+                    Ui.toast(ctx, "导入完成：$r")
                     nav.switchTab(0)
                 } catch (e: Exception) {
                     Ui.toast(ctx, "恢复失败：${e.message}")
