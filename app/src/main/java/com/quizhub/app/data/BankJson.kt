@@ -76,7 +76,8 @@ object BankJson {
                 // 兼容材料图字段
                 o.optString("sharedImagePath")
             },
-            optionImages = optImgs
+            optionImages = optImgs,
+            material = o.optString("material")
         )
     }
 
@@ -97,6 +98,7 @@ object BankJson {
                 o.put("answer", q.answer)
                 o.put("answerLetter", Rules.letter(q.answer))
                 o.put("analysis", q.analysis)
+                if (q.material.isNotBlank()) o.put("material", q.material)
                 o.put("status", q.status)
                 o.put("optionsIncomplete", q.optionsIncomplete)
                 // 本地图片内联进 JSON，导出的文件换设备也能看图

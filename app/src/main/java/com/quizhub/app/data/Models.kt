@@ -48,7 +48,9 @@ data class Question(
      * 材料题共用图（一张表/图对应多道题）。跨页材料或一页里有多张图表时会有多张，
      * 答题页按顺序横向滑动查看。
      */
-    val sharedImages: List<String> = emptyList()
+    val sharedImages: List<String> = emptyList(),
+    /** 材料正文（资料分析这类一材料多题），空串表示没有。 */
+    val material: String = ""
 ) {
     val hasImage: Boolean get() = imagePath.isNotBlank() || optionImages.any { it.isNotBlank() }
 

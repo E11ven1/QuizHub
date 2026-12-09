@@ -478,11 +478,8 @@ class ImportScreen(nav: Nav) : Screen(nav) {
      */
     private fun settleMaterialText(book: ParsedBook): ParsedBook = book.copy(groups = book.groups.map { g ->
         g.copy(questions = g.questions.map { q ->
-            when {
-                q.material.isBlank() -> q
-                q.sharedImages.isNotEmpty() -> q.copy(material = "")
-                else -> q.copy(stem = q.material + "\n" + q.stem, material = "")
-            }
+            // 材料单独存，答题页分栏显示（不再拼回题干）
+            q
         })
     })
 

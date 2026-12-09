@@ -24,6 +24,8 @@ object MarkdownBank {
     private val Q_PLAIN = Regex("""^(\d{1,3})\s*[.．、]\s*(?![0-9])(.*)$""")
     private val OPT = Regex("""^\s*([A-Da-d])\s*[.．、]\s*(.*)$""")
     private val IMG_LINE = Regex("""^\s*!\[([^\]]*)\]\(([^)\s]+)\)\s*$""")
+    /** 材料标记：材料 / 材料： / 【材料】 / 材料一 */
+    private val MATERIAL = Regex("""^\s*【?材料[一二三四五六七八九十\d]{0,3}】?\s*[:：]?\s*$""")
     private val IMG_INLINE = Regex("""!\[([^\]]*)\]\(([^)\s]+)\)""")
 
     /** 解析结果：题目里的 imagePath/optionImages 暂存 URL 或相对路径，导入时再落地。 */
@@ -43,6 +45,10 @@ object MarkdownBank {
         val answerBySection = LinkedHashMap<String, MutableMap<Int, Char>>()
         val globalAnswers = LinkedHashMap<Int, Char>()
         var answerSection: MutableMap<Int, Char>? = null
+        // 材料：`材料`/`【材料】` 开头的一段，后续所有题共用，直到下一个材料或下一组
+        var materialText = ""
+        var materialImages = ArrayList<String>()
+        var inMaterial = false
 
         fun recordAnswers(line: String, target: MutableMap<Int, Char>) {
             var hit = false
@@ -98,6 +104,8 @@ object MarkdownBank {
                         optionsIncomplete = opts.size < 4,
                         imagePath = qImage,
                         optionImages = imgs,
+                        sharedImages = materialImages.toList(),
+                        material = materialText,
                         number = 0
                     )
                 )
@@ -168,6 +176,32 @@ object MarkdownBank {
                 return@let
             }
             if (IMG_LINE.matches(line)) continue
+
+            // 材料标记：短行且以「材料」开头，开始收集材料正文，直到下一题/下一组
+            if (!inMaterial && MATERIAL.find(line) != null) {
+                inMaterial = true
+                materialText = ""
+                materialImages = ArrayList()
+                flushQuestion()
+                continue
+            }
+            if (inMaterial) {
+                // 遇到题号就结束材料段，把这一行交给下面的题目处理
+                if (Q_MD.find(line) != null || Q_PLAIN.find(line) != null) {
+                    inMaterial = false
+                } else {
+                // 材料里的图片单独存，附给后面的每道题
+                val imgOnly = IMG_LINE.find(line)
+                if (imgOnly != null) {
+                    materialImages.add(imgOnly.groupValues[2])
+                    continue
+                }
+                IMG_INLINE.findAll(line).forEach { materialImages.add(it.groupValues[2]) }
+                val plain = stripImages(line)
+                if (plain.isNotBlank()) materialText = if (materialText.isEmpty()) plain else materialText + "\n" + plain
+                continue
+                }
+            }
 
             val qm = Q_MD.find(line) ?: Q_PLAIN.find(line)
             if (qm != null) {

@@ -69,6 +69,9 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
     private var scratchOn = false
     private var scratchDim: View? = null
     private var undoBtn: TextView? = null
+    private var materialBox: LinearLayout? = null
+    private var materialContent: LinearLayout? = null
+    private var materialScroll: android.widget.ScrollView? = null
     private var scratchBtn: TextView? = null
 
     private val handler = Handler(Looper.getMainLooper())
@@ -123,6 +126,31 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
             body,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         )
+        // 材料分栏：材料在上、题目在下，各自独立滚动（粉笔式）
+        val matBox = Ui.column(ctx)
+        matBox.setPadding(ctx.dp(14f), ctx.dp(6f), ctx.dp(14f), 0)
+        matBox.visibility = View.GONE
+        materialBox = matBox
+        val matHead = Ui.row(ctx)
+        val matTitle = Ui.text(ctx, "材料 · 上下可分别滑动", 11.5f, C.text2(ctx), true)
+        matHead.addView(matTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        var expanded = false
+        matHead.addView(Ui.textButton(ctx, "展开", C.primary(ctx)) {
+            expanded = !expanded
+            materialScroll?.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, if (expanded) ctx.dp(360f) else ctx.dp(190f)
+            )
+            materialScroll?.requestLayout()
+        })
+        matBox.addView(matHead)
+        val matScroll = android.widget.ScrollView(ctx)
+        materialScroll = matScroll
+        val matInner = Ui.column(ctx)
+        materialContent = matInner
+        matScroll.addView(matInner)
+        matBox.addView(matScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(190f)))
+        page.addView(matBox)
+
         // 题目区 + 草算层：草算打开时手指画线，题目照样可见
         val stack = FrameLayout(ctx)
         stack.addView(
@@ -264,6 +292,8 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
         val attempt = answers[q.id]
         val reveal = revealed.contains(q.id)
 
+        renderMaterial(ctx, q)
+
         questionBox?.removeAllViews()
         questionBox?.addView(questionCard(ctx))
 
@@ -296,6 +326,35 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
 
         persist()
         if (scrollTop) scroll?.post { scroll?.scrollTo(0, 0) }
+    }
+
+    /** 材料题：材料放上面这一栏（独立滚动），题目在下面那一栏。 */
+    private fun renderMaterial(ctx: Context, q: Question) {
+        val box = materialBox ?: return
+        val inner = materialContent ?: return
+        val hasMaterial = q.material.isNotBlank() || q.sharedImages.isNotEmpty()
+        if (!hasMaterial) {
+            box.visibility = View.GONE
+            inner.removeAllViews()
+            return
+        }
+        inner.removeAllViews()
+        if (q.material.isNotBlank()) {
+            val tv = Ui.text(ctx, q.material, 13.5f * Model.questionScale, C.text(ctx), false, 1.5f)
+            inner.addView(tv)
+        }
+        for (path in q.sharedImages) {
+            val bmp = Images.load(path) ?: continue
+            val iv = ImageView(ctx)
+            iv.setImageBitmap(bmp)
+            iv.adjustViewBounds = true
+            iv.scaleType = ImageView.ScaleType.FIT_CENTER
+            inner.addView(iv, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = ctx.dp(8f) })
+        }
+        box.visibility = View.VISIBLE
+        materialScroll?.post { materialScroll?.scrollTo(0, 0) }
     }
 
     private fun questionCard(ctx: Context): View {
@@ -453,6 +512,8 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
 
         val attempt = answers[q.id]
         val reveal = revealed.contains(q.id)
+
+        renderMaterial(ctx, q)
         val isCorrectOption = i == q.answer
         val isSelected = attempt?.sel == i
 

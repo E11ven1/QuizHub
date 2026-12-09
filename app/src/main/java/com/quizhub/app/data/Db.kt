@@ -17,7 +17,7 @@ import android.database.sqlite.SQLiteOpenHelper
 object Db {
 
     const val NAME = "quiz.db"
-    private const val VERSION = 5
+    private const val VERSION = 6
 
     private var helper: Helper? = null
 
@@ -93,7 +93,8 @@ object Db {
                     imagePath TEXT NOT NULL DEFAULT '',
                     sharedImagePath TEXT NOT NULL DEFAULT '',
                     sharedImages TEXT NOT NULL DEFAULT '',
-                    optionImages TEXT NOT NULL DEFAULT ''
+                    optionImages TEXT NOT NULL DEFAULT '',
+                    material TEXT NOT NULL DEFAULT ''
                 )
                 """.trimIndent()
             )
@@ -172,6 +173,10 @@ object Db {
             }
             if (oldVersion < 4) {
                 db.execSQL("ALTER TABLE question ADD COLUMN sharedImagePath TEXT NOT NULL DEFAULT ''")
+            }
+            if (oldVersion < 6) {
+                // v6：材料题单独存正文，答题页可以「材料 / 题目」分栏独立滑动
+                db.execSQL("ALTER TABLE question ADD COLUMN material TEXT NOT NULL DEFAULT ''")
             }
             if (oldVersion < 5) {
                 // 一张材料图 → 一个材料可能有多张图（跨页 / 多图表），用 JSON 数组保存

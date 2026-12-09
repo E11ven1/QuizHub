@@ -47,6 +47,8 @@ function Flush-Question {
         [void]$script:cur.questions.Add([pscustomobject]@{
                 stem              = $stem
                 options           = $opts
+                material          = $script:q.material
+                sharedImages      = @($script:q.sharedImages)
                 answer            = -1
                 answerLetter      = ''
                 analysis          = ''
@@ -60,6 +62,10 @@ function Flush-Question {
 }
 
 $inToc = $false
+$matRe = [regex]'^\s*【?材料[一二三四五六七八九十\d]{0,3}】?\s*[:：]?\s*$'
+$materialText = ''
+$materialImages = @()
+$inMaterial = $false
 foreach ($raw in $lines) {
     $l = ($raw -replace '^\uFEFF', '').Trim()
     if ($l -eq '') { continue }
@@ -81,6 +87,21 @@ foreach ($raw in $lines) {
     }
     if ($null -eq $script:cur) { continue }
 
+    if (-not $inMaterial -and $matRe.IsMatch($l)) {
+        $inMaterial = $true; $materialText = ''; $materialImages = @()
+        continue
+    }
+    if ($inMaterial) {
+        if ($qMdRe.IsMatch($l) -or $qPlainRe.IsMatch($l)) { $inMaterial = $false }
+        else {
+            $im = [regex]::Match($l, '!\[[^\]]*\]\(([^)\s]+)\)')
+            if ($im.Success) { $materialImages += $im.Groups[1].Value }
+            $plain = ($l -replace '!\[[^\]]*\]\([^)\s]+\)', '').Trim()
+            if ($plain) { $materialText = if ($materialText) { $materialText + "`n" + $plain } else { $plain } }
+            continue
+        }
+    }
+
     $m = $qMdRe.Match($l)
     if (-not $m.Success) { $m = $qPlainRe.Match($l) }
     if ($m.Success) {
@@ -90,6 +111,8 @@ foreach ($raw in $lines) {
             options      = New-Object System.Collections.ArrayList
             image        = ''
             optionImages = @{}
+            material     = $materialText
+            sharedImages = @($materialImages)
         }
         if ($m.Groups[2].Value.Trim()) { [void]$script:q.stem.Add($m.Groups[2].Value.Trim()) }
         continue

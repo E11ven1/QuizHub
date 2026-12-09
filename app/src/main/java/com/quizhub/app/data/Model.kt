@@ -489,6 +489,7 @@ object Model {
                         put("imagePath", q.imagePath)
                         put("sharedImagePath", q.sharedImages.firstOrNull() ?: "")
                         put("sharedImages", JSONArray(q.sharedImages).toString())
+                        put("material", q.material)
                         put("optionImages", JSONArray(q.optionImages).toString())
                     })
                     total++
@@ -785,7 +786,8 @@ object Model {
             val legacy = c.getString(c.getColumnIndexOrThrow("sharedImagePath")) ?: ""
             if (legacy.isBlank()) emptyList() else listOf(legacy)
         },
-        optionImages = parseOptions(c.getString(c.getColumnIndexOrThrow("optionImages")))
+        optionImages = parseOptions(c.getString(c.getColumnIndexOrThrow("optionImages"))),
+        material = c.getString(c.getColumnIndexOrThrow("material")) ?: ""
     )
 
     private fun readSession(c: Cursor) = Session(
