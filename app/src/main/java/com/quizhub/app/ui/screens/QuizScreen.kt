@@ -509,11 +509,9 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
         }
         card.addView(col)
 
-
         val attempt = answers[q.id]
         val reveal = revealed.contains(q.id)
 
-        renderMaterial(ctx, q)
         val isCorrectOption = i == q.answer
         val isSelected = attempt?.sel == i
 

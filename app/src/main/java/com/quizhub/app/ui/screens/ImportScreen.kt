@@ -537,17 +537,10 @@ class ImportScreen(nav: Nav) : Screen(nav) {
                     )
                 }
                 if (book.questionCount == 0) throw IllegalStateException("文件里没有题目")
-                // JSON 里的图片可能是 data: URI / 网络地址，导入前统一落成本地文件
-                var imgCount = 0
-                val withImages = book.copy(groups = book.groups.map { g ->
-                    g.copy(questions = g.questions.map { q ->
-                        val main = com.quizhub.app.ui.Images.resolve(ctx, q.imagePath)
-                        val opts = q.optionImages.map { com.quizhub.app.ui.Images.resolve(ctx, it) }
-                        if (main.isNotBlank()) imgCount++
-                        imgCount += opts.count { it.isNotBlank() }
-                        q.copy(imagePath = main, optionImages = opts)
-                    })
-                })
+                val withImages = prepareImages(ctx, book)
+                val imgCount = withImages.groups.sumOf { g ->
+                    g.questions.sumOf { q -> (if (q.imagePath.isNotBlank()) 1 else 0) + q.optionImages.count { it.isNotBlank() } }
+                }
                 val label = if (imgCount > 0) "文件 · ${withImages.questionCount} 题 · 图片 $imgCount" else "文件 · ${withImages.questionCount} 题"
                 PreviewData(withImages, label)
             }
@@ -555,6 +548,23 @@ class ImportScreen(nav: Nav) : Screen(nav) {
     }
 
     /** 导入 Markdown：解析题目/选项/图片 → 下载图片 → 进预览 */
+    /** 解析图片（并行下载/data URI 解码），并把「一张图含 4 个选项」的图形题切成 A/B/C/D 选项图。 */
+    private fun prepareImages(ctx: Context, book: com.quizhub.app.data.ParsedBook): com.quizhub.app.data.ParsedBook {
+        val refs = com.quizhub.app.data.MarkdownBank.imageSources(book)
+        if (refs.isEmpty()) return book
+        val map = com.quizhub.app.ui.Images.resolveAll(ctx, refs)
+        val withLocal = com.quizhub.app.data.MarkdownBank.applyLocalImages(book, map)
+        return withLocal.copy(groups = withLocal.groups.map { g ->
+            g.copy(questions = g.questions.map { q ->
+                val figure = q.options.isNotEmpty() && q.options.all { it.trim().startsWith("（见图") }
+                if (figure && q.optionImages.all { it.isBlank() } && q.imagePath.isNotBlank()) {
+                    val parts = com.quizhub.app.ui.Images.splitComposite(ctx, q.imagePath, q.options.size.coerceIn(2, 4))
+                    if (parts.size == q.options.size) q.copy(optionImages = parts) else q
+                } else q
+            })
+        })
+    }
+
     private fun pickMarkdown(ctx: Context) {
         nav.host.pickDocument(arrayOf("text/markdown", "text/plain", "*/*")) { uri ->
             if (uri == null) return@pickDocument
@@ -563,17 +573,9 @@ class ImportScreen(nav: Nav) : Screen(nav) {
                 if (text.isBlank()) throw IllegalStateException("文件是空的")
                 val parsed = com.quizhub.app.data.MarkdownBank.parse(text)
                 if (parsed.questionCount == 0) throw IllegalStateException("没解析出题目，检查 md 格式（## 分组、**1.** 题目、A. 选项）")
+                val withImages = prepareImages(ctx, parsed)
                 val sources = com.quizhub.app.data.MarkdownBank.imageSources(parsed)
-                var withImages = parsed
-                var imgInfo = ""
-                if (sources.isNotEmpty()) {
-                    val map = HashMap<String, String>()
-                    for (u in sources) {
-                        com.quizhub.app.ui.Images.download(ctx, u)?.let { map[u] = it }
-                    }
-                    withImages = com.quizhub.app.data.MarkdownBank.applyLocalImages(parsed, map)
-                    imgInfo = " · 图片 ${map.size}/${sources.size}"
-                }
+                val imgInfo = if (sources.isEmpty()) "" else " · 图片 ${withImages.groups.sumOf { g -> g.questions.count { it.imagePath.isNotBlank() } }}/${sources.size}"
                 val name = fileNameOf(uri, ctx).substringBeforeLast('.').ifBlank { "Markdown 题库" }
                 PreviewData(withImages, "Markdown · ${withImages.questionCount} 题$imgInfo")
             }
