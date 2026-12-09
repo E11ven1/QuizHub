@@ -50,6 +50,8 @@ class HomeScreen(nav: Nav) : Screen(nav) {
 
         body.addView(todayCard(ctx, today.size, if (today.isEmpty()) 0.0 else todayCorrect.toDouble() / today.size))
         Ui.vspace(ctx, 4).let { body.addView(it) }
+        body.addView(quoteCard(ctx))
+        Ui.vspace(ctx, 4).let { body.addView(it) }
 
         body.addView(examCard(ctx, Model.listBooks(com.quizhub.app.data.Book.KIND_EXAM).size))
 
@@ -92,6 +94,37 @@ class HomeScreen(nav: Nav) : Screen(nav) {
         body.addView(sub)
 
         return root
+    }
+
+    /** 每日一句：点一下换一句，长按可自定义 */
+    private fun quoteCard(ctx: Context): View {
+        val card = Ui.card(ctx, 14)
+        card.setCardBackgroundColor(C.primarySoft(ctx))
+        card.strokeWidth = 0
+        val body = card.getChildAt(0) as LinearLayout
+        val quote = Ui.text(ctx, com.quizhub.app.data.Motivation.today(), 13.5f, C.primary(ctx), true, 1.5f)
+        quote.tag = com.quizhub.app.data.Motivation.today()
+        body.addView(quote)
+        card.setOnClickListener {
+            val next = com.quizhub.app.data.Motivation.random(quote.text.toString())
+            if (next.isNotEmpty()) quote.text = next
+        }
+        card.setOnLongClickListener {
+            editQuotes(ctx) { nav.refresh() }
+            true
+        }
+        return card
+    }
+
+    private fun editQuotes(ctx: Context, onDone: () -> Unit) {
+        val current = com.quizhub.app.data.Motivation.custom()
+            .ifEmpty { com.quizhub.app.data.Motivation.builtin }
+            .joinToString("\n")
+        Ui.input(ctx, "每日激励语", "每行一句，留空用内置句子", current, multiline = true) { text ->
+            com.quizhub.app.data.Motivation.setCustom(text.split("\n"))
+            Ui.toast(ctx, "已保存")
+            onDone()
+        }
     }
 
     private fun todayCard(ctx: Context, count: Int, accuracy: Double): View {
@@ -181,6 +214,29 @@ class HomeScreen(nav: Nav) : Screen(nav) {
     }
 
     private fun categoryChips(ctx: Context): View {
+        val wrap = Ui.column(ctx)
+        val row = Ui.row(ctx)
+        row.addView(Ui.chip(ctx, "全部", categoryId == 0L) {
+            categoryId = 0L
+            nav.refresh()
+        })
+        for (c in com.quizhub.app.data.Model.listTopCategories()) {
+            row.addView(Ui.chip(ctx, c.name, categoryId == c.id) {
+                categoryId = c.id
+                nav.refresh()
+            })
+        }
+        row.addView(Ui.chip(ctx, "＋ 分类", false) {
+            com.quizhub.app.ui.CategoryPicker.create(ctx) { nav.refresh() }
+        })
+        val scroll = HorizontalScrollView(ctx)
+        scroll.isHorizontalScrollBarEnabled = false
+        scroll.addView(row)
+        wrap.addView(scroll)
+        return wrap
+    }
+
+    private fun categoryChipsLegacy(ctx: Context): View {
         val cats = Model.listCategories()
         val scroll = HorizontalScrollView(ctx)
         scroll.isHorizontalScrollBarEnabled = false

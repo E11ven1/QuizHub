@@ -61,13 +61,22 @@ object BankJson {
         val status = o.optString("status").ifBlank {
             if (options.size >= 2 && answer >= 0) Question.STATUS_NORMAL else Question.STATUS_NEEDS_FIX
         }
+        val optImgs = ArrayList<String>()
+        o.optJSONArray("optionImages")?.let { a ->
+            for (i in 0 until a.length()) optImgs.add(a.optString(i, ""))
+        }
         return ParsedQuestion(
             stem = o.optString("stem").trim(),
             options = options,
             answer = answer,
             analysis = o.optString("analysis", ""),
             status = status,
-            optionsIncomplete = o.optBoolean("optionsIncomplete", false)
+            optionsIncomplete = o.optBoolean("optionsIncomplete", false),
+            imagePath = o.optString("imagePath").ifBlank {
+                // 兼容材料图字段
+                o.optString("sharedImagePath")
+            },
+            optionImages = optImgs
         )
     }
 
@@ -90,6 +99,17 @@ object BankJson {
                 o.put("analysis", q.analysis)
                 o.put("status", q.status)
                 o.put("optionsIncomplete", q.optionsIncomplete)
+                // 本地图片内联进 JSON，导出的文件换设备也能看图
+                val img = com.quizhub.app.ui.Images.toDataUri(q.imagePath)
+                if (img != null) o.put("imagePath", img)
+                val optImgs = JSONArray()
+                var hasOptImg = false
+                for (p in q.optionImages) {
+                    val d = com.quizhub.app.ui.Images.toDataUri(p)
+                    optImgs.put(d ?: "")
+                    if (d != null) hasOptImg = true
+                }
+                if (hasOptImg) o.put("optionImages", optImgs)
                 arr.put(o)
             }
             g.put("questions", arr)

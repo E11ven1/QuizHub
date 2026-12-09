@@ -35,11 +35,29 @@ class ScratchView(ctx: Context) : View(ctx) {
         return lum < 120
     }
 
+    /** 可撤销的笔数上限：一笔 = 一次按下到抬起 */
+    private val undoStack = ArrayList<Path>()
+    private val maxUndo = 3
+
     fun clear() {
         strokes.clear()
+        undoStack.clear()
         current = null
         invalidate()
     }
+
+    /** 撤销最近一笔，最多撤销 3 笔。返回是否撤销成功。 */
+    fun undo(): Boolean {
+        if (undoStack.size >= maxUndo) return false
+        if (strokes.isEmpty()) return false
+        val last = strokes.removeAt(strokes.size - 1)
+        undoStack.add(last)
+        invalidate()
+        return true
+    }
+
+    /** 还有几次可撤销（用于按钮文案）。 */
+    fun undoLeft(): Int = maxUndo - undoStack.size
 
     fun isEmpty(): Boolean = strokes.isEmpty()
 
@@ -49,6 +67,7 @@ class ScratchView(ctx: Context) : View(ctx) {
                 val p = Path()
                 p.moveTo(event.x, event.y)
                 strokes.add(p)
+                undoStack.clear()
                 current = p
                 lastX = event.x
                 lastY = event.y

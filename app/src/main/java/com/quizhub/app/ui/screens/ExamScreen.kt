@@ -1,4 +1,4 @@
-﻿package com.quizhub.app.ui.screens
+package com.quizhub.app.ui.screens
 
 import android.content.Context
 import android.view.Gravity
@@ -22,6 +22,7 @@ import com.quizhub.app.ui.dp
 class ExamScreen(nav: Nav) : Screen(nav) {
 
     private var durationMin = 30
+    private var examCategoryId = 0L
 
     override fun createView(ctx: Context): View {
         val root = Ui.page(ctx)
@@ -49,7 +50,31 @@ class ExamScreen(nav: Nav) : Screen(nav) {
         body.addView(durationChips(ctx))
         Ui.vspace(ctx, 6).let { body.addView(it) }
 
-        val exams = Model.listBooks(Book.KIND_EXAM)
+        // 考试题库也能分类：全部 / 各分类 / ＋ 分类
+        val catRow = Ui.row(ctx)
+        catRow.addView(Ui.chip(ctx, "全部", examCategoryId == 0L) {
+            examCategoryId = 0L
+            nav.refresh()
+        })
+        for (c in Model.listTopCategories()) {
+            catRow.addView(Ui.chip(ctx, c.name, examCategoryId == c.id) {
+                examCategoryId = c.id
+                nav.refresh()
+            })
+        }
+        catRow.addView(Ui.chip(ctx, "＋ 分类", false) {
+            com.quizhub.app.ui.CategoryPicker.create(ctx) { nav.refresh() }
+        })
+        val catScroll = android.widget.HorizontalScrollView(ctx)
+        catScroll.isHorizontalScrollBarEnabled = false
+        catScroll.addView(catRow)
+        body.addView(catScroll)
+
+        val allExams = Model.listBooks(Book.KIND_EXAM)
+        val exams = if (examCategoryId == 0L) allExams else {
+            val ids = Model.categoryIds(examCategoryId).toSet()
+            allExams.filter { it.categoryId in ids }
+        }
         body.addView(Ui.sectionHeader(ctx, "考试题库", "${exams.size} 套"))
         if (exams.isEmpty()) {
             body.addView(

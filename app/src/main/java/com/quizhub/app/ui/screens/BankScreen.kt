@@ -12,6 +12,7 @@ import com.quizhub.app.data.Category
 import com.quizhub.app.data.Model
 import com.quizhub.app.data.Stats
 import com.quizhub.app.ui.C
+import com.quizhub.app.ui.CategoryPicker
 import com.quizhub.app.ui.Nav
 import com.quizhub.app.ui.Screen
 import com.quizhub.app.ui.Ui
@@ -24,6 +25,7 @@ class BankScreen(nav: Nav) : Screen(nav) {
 
     private var topId: Long = 0L
     private var subId: Long = 0L
+    private var thirdId: Long = 0L
 
     override fun createView(ctx: Context): View {
         val root = Ui.page(ctx)
@@ -50,7 +52,8 @@ class BankScreen(nav: Nav) : Screen(nav) {
         Ui.vspace(ctx, 10).let { body.addView(it) }
 
         val visibleIds: List<Long>? = when {
-            subId > 0 -> listOf(subId)
+            thirdId > 0 -> listOf(thirdId)
+        subId > 0 -> Model.categoryIds(subId)
             topId > 0 -> Model.categoryIds(topId)
             else -> null
         }
@@ -118,9 +121,7 @@ class BankScreen(nav: Nav) : Screen(nav) {
         })
         row1.addView(Ui.chip(ctx, "＋ 一级", false) { newCategory(ctx, 0L) })
         // 没选一级时也能直接建二级：先选归属的一级，再输入名字
-        if (topId == 0L && tops.isNotEmpty()) {
-            row1.addView(Ui.chip(ctx, "＋ 二级", false) { newSubUnderAll(ctx, tops) })
-        }
+        row1.addView(Ui.chip(ctx, "＋ 分类", false) { CategoryPicker.create(ctx) { nav.refresh() } })
         wrap.addView(row1)
 
         if (tops.isNotEmpty()) {
@@ -154,6 +155,7 @@ class BankScreen(nav: Nav) : Screen(nav) {
             for (s in subs) {
                 val chip = Ui.chip(ctx, s.name, subId == s.id) {
                     subId = s.id
+                    thirdId = 0L
                     nav.refresh()
                 }
                 chip.setOnLongClickListener {
@@ -168,6 +170,33 @@ class BankScreen(nav: Nav) : Screen(nav) {
             s2.addView(row2)
             s2.setPadding(0, ctx.dp(8f), 0, 0)
             wrap.addView(s2)
+        }
+
+        // 三级分类（选了二级才出现）
+        if (subId > 0) {
+            val thirds = Model.listSubCategories(subId)
+            val row3 = Ui.row(ctx)
+            row3.addView(Ui.chip(ctx, "本级全部", thirdId == 0L) {
+                thirdId = 0L
+                nav.refresh()
+            })
+            for (x in thirds) {
+                val chip = Ui.chip(ctx, x.name, thirdId == x.id) {
+                    thirdId = x.id
+                    nav.refresh()
+                }
+                chip.setOnLongClickListener {
+                    categoryActions(ctx, x)
+                    true
+                }
+                row3.addView(chip)
+            }
+            row3.addView(Ui.chip(ctx, "＋ 三级", false) { newCategory(ctx, subId) })
+            val s3 = HorizontalScrollView(ctx)
+            s3.isHorizontalScrollBarEnabled = false
+            s3.addView(row3)
+            s3.setPadding(0, ctx.dp(8f), 0, 0)
+            wrap.addView(s3)
         }
         return wrap
     }

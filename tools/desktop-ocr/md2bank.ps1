@@ -33,7 +33,17 @@ function Flush-Question {
     if ($null -eq $script:q) { return }
     $stem = ($script:q.stem -join "`n").Trim()
     $opts = @($script:q.options)
-    if ($stem -ne '') {
+    if ($stem -ne '' -or $script:q.image -ne '') {
+        $imgs = @()
+        for ($i = 0; $i -lt $opts.Count; $i++) {
+            $v = ''; if ($script:q.optionImages.ContainsKey($i)) { $v = [string]$script:q.optionImages[$i] }
+            $imgs += $v
+        }
+        # 图形推理这类「选项在图里」的题：补 A~D 占位，保证 App 里能作答
+        if ($opts.Count -eq 0 -and $script:q.image -ne '') {
+            $opts = @('（见图 A）', '（见图 B）', '（见图 C）', '（见图 D）')
+            $imgs = @('', '', '', '')
+        }
         [void]$script:cur.questions.Add([pscustomobject]@{
                 stem              = $stem
                 options           = $opts
@@ -42,6 +52,8 @@ function Flush-Question {
                 analysis          = ''
                 status            = 'needs_fix'
                 optionsIncomplete = ($opts.Count -lt 4)
+                imagePath         = $script:q.image
+                optionImages      = $imgs
             })
     }
     $script:q = $null
@@ -74,13 +86,30 @@ foreach ($raw in $lines) {
     if ($m.Success) {
         Flush-Question
         $script:q = [pscustomobject]@{
-            stem    = New-Object System.Collections.ArrayList
-            options = New-Object System.Collections.ArrayList
+            stem         = New-Object System.Collections.ArrayList
+            options      = New-Object System.Collections.ArrayList
+            image        = ''
+            optionImages = @{}
         }
         if ($m.Groups[2].Value.Trim()) { [void]$script:q.stem.Add($m.Groups[2].Value.Trim()) }
         continue
     }
     if ($null -eq $script:q) { continue }
+
+    # 图片：占一行时挂到题干/当前选项；行内图片抽出来，文字保留
+    $imgOnly = [regex]::Match($l, '^!\[[^\]]*\]\(([^)\s]+)\)$')
+    if ($imgOnly.Success) {
+        if ($script:q.options.Count -gt 0) { $script:q.optionImages[$script:q.options.Count - 1] = $imgOnly.Groups[1].Value }
+        elseif (-not $script:q.image) { $script:q.image = $imgOnly.Groups[1].Value }
+        continue
+    }
+    $inlineImgs = [regex]::Matches($l, '!\[[^\]]*\]\(([^)\s]+)\)')
+    foreach ($im in $inlineImgs) {
+        if ($script:q.options.Count -gt 0) { $script:q.optionImages[$script:q.options.Count - 1] = $im.Groups[1].Value }
+        elseif (-not $script:q.image) { $script:q.image = $im.Groups[1].Value }
+    }
+    $l = ($l -replace '!\[[^\]]*\]\([^)\s]+\)', '').Trim()
+    if ($l -eq '') { continue }
 
     $om = $optRe.Match($l)
     if ($om.Success) {

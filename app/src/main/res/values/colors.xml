@@ -17,15 +17,15 @@
     <color name="text_on_dark_faint">#9A9CCB</color>
 
     <!-- 界面语义色（浅色 · 纸感留白） -->
-    <color name="ui_bg">#F7F7F9</color>
-    <color name="ui_surface">#FFFFFFFF</color>
-    <color name="ui_surface_2">#F3F4F6</color>
-    <color name="ui_text">#111827</color>
-    <color name="ui_text2">#6B7280</color>
-    <color name="ui_text3">#9CA3AF</color>
-    <color name="ui_border">#E5E7EB</color>
-    <color name="ui_primary">#4F46E5</color>
-    <color name="ui_primary_soft">#EEF0FF</color>
+    <color name="ui_bg">#F6F1E7</color>
+    <color name="ui_surface">#FFFDF6</color>
+    <color name="ui_surface_2">#EFE8DA</color>
+    <color name="ui_text">#2A2622</color>
+    <color name="ui_text2">#6B635A</color>
+    <color name="ui_text3">#9A8F80</color>
+    <color name="ui_border">#E3DACA</color>
+    <color name="ui_primary">#5B54D6</color>
+    <color name="ui_primary_soft">#ECE8F8</color>
     <color name="ui_success">#16A34A</color>
     <color name="ui_success_soft">#E7F6EC</color>
     <color name="ui_error">#DC2626</color>

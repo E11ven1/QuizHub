@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- 界面语义色（深色 · 中性暗色） -->
-    <color name="ui_bg">#0F1115</color>
-    <color name="ui_surface">#171A21</color>
-    <color name="ui_surface_2">#1F2430</color>
-    <color name="ui_text">#E5E7EB</color>
-    <color name="ui_text2">#9CA3AF</color>
-    <color name="ui_text3">#6B7280</color>
-    <color name="ui_border">#2A3140</color>
+    <color name="ui_bg">#14120F</color>
+    <color name="ui_surface">#1C1916</color>
+    <color name="ui_surface_2">#262119</color>
+    <color name="ui_text">#EDE7DC</color>
+    <color name="ui_text2">#A69C8D</color>
+    <color name="ui_text3">#7D7365</color>
+    <color name="ui_border">#332C24</color>
     <color name="ui_primary">#7C6CFF</color>
     <color name="ui_primary_soft">#241F3A</color>
     <color name="ui_success">#34D399</color>

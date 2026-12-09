@@ -67,6 +67,8 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
     private var scratch: ScratchView? = null
     private var scratchBar: View? = null
     private var scratchOn = false
+    private var scratchDim: View? = null
+    private var undoBtn: TextView? = null
     private var scratchBtn: TextView? = null
 
     private val handler = Handler(Looper.getMainLooper())
@@ -125,6 +127,16 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
         val stack = FrameLayout(ctx)
         stack.addView(
             pane,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        // 进入草算时整页加一层淡灰，仍然看得清题目，用来区分「草算模式」
+        val dim = View(ctx)
+        dim.setBackgroundColor(android.graphics.Color.parseColor("#33000000"))
+        dim.visibility = View.GONE
+        dim.isClickable = false
+        scratchDim = dim
+        stack.addView(
+            dim,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
         val scratchView = ScratchView(ctx)
@@ -202,14 +214,28 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
             setStroke(ctx.dp(1f), C.border(ctx))
         }
         bar.setPadding(ctx.dp(6f), ctx.dp(2f), ctx.dp(6f), ctx.dp(2f))
-        bar.addView(Ui.textButton(ctx, "清除", C.text2(ctx)) { scratch?.clear() })
+        undoBtn = Ui.textButton(ctx, "撤销", C.text2(ctx)) { doUndo(ctx) }
+        bar.addView(undoBtn)
+        bar.addView(Ui.textButton(ctx, "清除", C.text2(ctx)) { scratch?.clear(); refreshUndo() })
         bar.addView(Ui.textButton(ctx, "退出", C.primary(ctx)) { toggleScratch(ctx) })
         return bar
+    }
+
+    /** 撤销一笔（最多 3 笔） */
+    private fun doUndo(ctx: Context) {
+        val ok = scratch?.undo() ?: false
+        if (!ok) Ui.toast(ctx, "最多撤销 3 笔")
+        refreshUndo()
+    }
+
+    private fun refreshUndo() {
+        undoBtn?.alpha = if ((scratch?.undoLeft() ?: 0) > 0 && !(scratch?.isEmpty() ?: true)) 1f else 0.4f
     }
 
     private fun toggleScratch(ctx: Context) {
         scratchOn = !scratchOn
         scratch?.visibility = if (scratchOn) View.VISIBLE else View.GONE
+        scratchDim?.visibility = if (scratchOn) View.VISIBLE else View.GONE
         scratchBar?.visibility = if (scratchOn) View.VISIBLE else View.GONE
         scratchBtn?.setTextColor(if (scratchOn) C.primary(ctx) else C.text2(ctx))
         if (!scratchOn) scratch?.clear()
@@ -402,7 +428,9 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
         row.addView(letter, LinearLayout.LayoutParams(ctx.dp(28f), ctx.dp(28f)).apply {
             rightMargin = ctx.dp(12f)
         })
-        val text = Ui.text(ctx, option, 16f * Model.questionScale, C.text(ctx), false, 1.5f)
+        // 图形推理这类「选项在图里」的占位文字不显示，只留字母，图在题干上方
+        val shown = if (option.trim().startsWith("（见图")) "" else option
+        val text = Ui.text(ctx, shown, 17f * Model.questionScale, C.text(ctx), false, 1.5f)
         row.addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         col.addView(row)
 

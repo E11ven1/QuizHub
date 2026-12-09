@@ -41,6 +41,7 @@ class ImportScreen(nav: Nav) : Screen(nav) {
     private var categoryId: Long = 0L
     private var topCatId: Long = 0L
     private var subCatId: Long = 0L
+    private var thirdCatId: Long = 0L
     private var groupMode: Int = 0 // 0=按目录 1=按固定题数 2=按目录再切成每组 N 题
     private var perGroup: Int = 30
     /** 「目录 + 每组 N 题」用的题数，默认 10（资料分析/言语理解那种一组 10 题） */
@@ -198,15 +199,21 @@ class ImportScreen(nav: Nav) : Screen(nav) {
 
         body.addView(Ui.sectionHeader(ctx, "归入分类"))
         val catLabel = when {
-            subCatId > 0 -> "分类：${Model.categoryName(topCatId)} / ${Model.categoryName(subCatId)}"
-            topCatId > 0 -> "分类：${Model.categoryName(topCatId)}（可再选二级）"
+            thirdCatId > 0 -> "分类：${Model.categoryName(topCatId)} / ${Model.categoryName(subCatId)} / ${Model.categoryName(thirdCatId)}"
+            subCatId > 0 -> "分类：${Model.categoryName(topCatId)} / ${Model.categoryName(subCatId)}（可再选三级）"
+            topCatId > 0 -> "分类：${Model.categoryName(topCatId)}（可再选下级）"
             else -> "不分类 · 点击选择"
         }
         body.addView(Ui.secondaryButton(ctx, catLabel) {
-            CategoryPicker.pickTwoLevel(ctx, topCatId, subCatId) { top, sub ->
+            CategoryPicker.pickThreeLevel(ctx, topCatId, subCatId, thirdCatId) { top, sub, third ->
                 topCatId = top
                 subCatId = sub
-                categoryId = if (sub > 0) sub else top
+                thirdCatId = third
+                categoryId = when {
+                    third > 0 -> third
+                    sub > 0 -> sub
+                    else -> top
+                }
                 nav.refresh()
             }
         })
@@ -533,7 +540,19 @@ class ImportScreen(nav: Nav) : Screen(nav) {
                     )
                 }
                 if (book.questionCount == 0) throw IllegalStateException("文件里没有题目")
-                PreviewData(book, "文件 · ${book.questionCount} 题")
+                // JSON 里的图片可能是 data: URI / 网络地址，导入前统一落成本地文件
+                var imgCount = 0
+                val withImages = book.copy(groups = book.groups.map { g ->
+                    g.copy(questions = g.questions.map { q ->
+                        val main = com.quizhub.app.ui.Images.resolve(ctx, q.imagePath)
+                        val opts = q.optionImages.map { com.quizhub.app.ui.Images.resolve(ctx, it) }
+                        if (main.isNotBlank()) imgCount++
+                        imgCount += opts.count { it.isNotBlank() }
+                        q.copy(imagePath = main, optionImages = opts)
+                    })
+                })
+                val label = if (imgCount > 0) "文件 · ${withImages.questionCount} 题 · 图片 $imgCount" else "文件 · ${withImages.questionCount} 题"
+                PreviewData(withImages, label)
             }
         }
     }

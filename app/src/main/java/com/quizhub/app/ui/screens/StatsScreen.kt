@@ -27,6 +27,9 @@ class StatsScreen(nav: Nav) : Screen(nav) {
     private var exam = false
     /** 统计天数（近 N 天），可在页面上切换 */
     private var rangeDays = 7
+    private var calYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+    private var calMonth = java.util.Calendar.getInstance().get(java.util.Calendar.MONTH)
+    private var selectedDay = ""
 
     override fun createView(ctx: Context): View {
         val root = Ui.page(ctx)
@@ -171,19 +174,46 @@ class StatsScreen(nav: Nav) : Screen(nav) {
             body.addView(item)
         }
 
-        // 按分类（一级分类，含其二级分类下的题库）
-        val topCats = Model.listTopCategories()
-        val catRows = topCats.map { cat ->
+        // 按分类（自己建的所有层级分类，显示完整路径）
+        val allCats = Model.listCategories()
+        val catRows = allCats.mapNotNull { cat ->
             val ids = Model.categoryIds(cat.id).toSet()
             val list = books.filter { it.categoryId in ids }.flatMap { Model.attemptsOfBook(it.id) }
-            cat to list
-        }.filter { it.second.isNotEmpty() }
+            if (list.isEmpty()) null else cat to list
+        }
         // 薄弱环节：有分类按分类（言语理解/数量关系/判断推理…），没分类就先按题库
         val weakSource: List<Pair<String, List<Attempt>>> = if (catRows.isNotEmpty()) {
-            catRows.map { it.first.name to it.second }
+            catRows.map { catPath(it.first) to it.second }
         } else {
             bookRows.map { it.first.title to it.second }
         }
+        // 按分类列表
+        if (catRows.isNotEmpty()) {
+            body.addView(Ui.sectionHeader(ctx, "按分类", "含二级/三级"))
+            for ((cat, list) in catRows.sortedByDescending { it.second.size }) {
+                val s = Stats.summarize(list, exam)
+                val item = Ui.card(ctx, 14) { nav.push(BankScreen(nav)) }
+                val ib = item.getChildAt(0) as LinearLayout
+                val r = Ui.row(ctx)
+                r.addView(
+                    Ui.text(ctx, catPath(cat), 14.5f, C.text(ctx), true).apply { maxLines = 1 },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                )
+                r.addView(Ui.text(ctx, Stats.percent(s.accuracy), 15f, C.primary(ctx), true))
+                ib.addView(r)
+                ib.addView(
+                    accuracyBar(ctx, s.accuracy.toFloat(), toneOf(ctx, s.accuracy)),
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(6f)).apply {
+                        topMargin = ctx.dp(8f)
+                    }
+                )
+                ib.addView(Ui.text(ctx, "${s.count} 次作答 · 答对 ${s.correct}", 11.5f, C.text2(ctx)).apply {
+                    setPadding(0, ctx.dp(6f), 0, 0)
+                })
+                body.addView(item)
+            }
+        }
+
         if (weakSource.isNotEmpty()) {
             // 按正确率从低到高排：越靠上越薄弱，配进度条一眼看出差距
             val ranked = weakSource.map { it to Stats.summarize(it.second, exam) }.sortedBy { it.second.accuracy }
@@ -229,6 +259,10 @@ class StatsScreen(nav: Nav) : Screen(nav) {
                 body.addView(item)
             }
         }
+
+        // 打卡日历（GitHub 风格：颜色越深做得越多，点某天看正确率）
+        body.addView(Ui.sectionHeader(ctx, "打卡日历", "%d-%02d".format(calYear, calMonth + 1)))
+        body.addView(calendarCard(ctx, attempts))
 
         // 按月汇总（日历式：年 → 月）
         val monthRows = attempts.groupBy { monthKey(it.at) }.toList().sortedByDescending { it.first }
@@ -332,6 +366,137 @@ class StatsScreen(nav: Nav) : Screen(nav) {
         }.filter { it.second > 0 }
             .sortedByDescending { it.second }
             .take(5)
+    }
+
+    /** 打卡日历：7 列网格，颜色深浅表示当天题量；点某天显示当天正确率。 */
+    private fun calendarCard(ctx: Context, attempts: List<Attempt>): View {
+        val card = Ui.card(ctx, 14)
+        val body = card.getChildAt(0) as LinearLayout
+
+        val head = Ui.row(ctx)
+        head.addView(Ui.textButton(ctx, "‹ 上月", C.text2(ctx)) {
+            calMonth--
+            if (calMonth < 0) { calMonth = 11; calYear-- }
+            nav.refresh()
+        })
+        head.addView(Ui.text(ctx, "%d 年 %d 月".format(calYear, calMonth + 1), 14f, C.text(ctx), true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { gravity = Gravity.CENTER })
+        head.addView(Ui.textButton(ctx, "下月 ›", C.text2(ctx)) {
+            calMonth++
+            if (calMonth > 11) { calMonth = 0; calYear++ }
+            nav.refresh()
+        })
+        body.addView(head)
+
+        // 每天聚合
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
+        val byDay = HashMap<String, IntArray>()
+        for (a in attempts) {
+            val k = fmt.format(java.util.Date(a.at))
+            val row = byDay.getOrPut(k) { IntArray(2) }
+            row[0]++
+            if (a.correct) row[1]++
+        }
+
+        val cal = java.util.Calendar.getInstance()
+        cal.set(calYear, calMonth, 1)
+        val daysInMonth = cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
+        val firstDow = cal.get(java.util.Calendar.DAY_OF_WEEK) - 1 // 周日=0
+
+        val week = Ui.row(ctx)
+        for (w in listOf("日", "一", "二", "三", "四", "五", "六")) {
+            val tv = Ui.text(ctx, w, 10.5f, C.text3(ctx))
+            tv.gravity = Gravity.CENTER
+            week.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        body.addView(week)
+
+        val grid = LinearLayout(ctx)
+        grid.orientation = LinearLayout.VERTICAL
+        var rowView = Ui.row(ctx)
+        repeat(firstDow) {
+            rowView.addView(View(ctx), LinearLayout.LayoutParams(0, ctx.dp(34f), 1f))
+        }
+        var col = firstDow
+        for (d in 1..daysInMonth) {
+            val key = "%04d-%02d-%02d".format(calYear, calMonth + 1, d)
+            val row = byDay[key]
+            val n = row?.get(0) ?: 0
+            val tone = when {
+                n == 0 -> C.surface2(ctx)
+                n <= 2 -> blend(C.primarySoft(ctx), C.primary(ctx), 0.25f)
+                n <= 5 -> blend(C.primarySoft(ctx), C.primary(ctx), 0.5f)
+                n <= 10 -> blend(C.primarySoft(ctx), C.primary(ctx), 0.75f)
+                else -> C.primary(ctx)
+            }
+            val box = Ui.text(ctx, "$d", 11f, if (n == 0) C.text3(ctx) else android.graphics.Color.WHITE)
+            box.gravity = Gravity.CENTER
+            box.background = GradientDrawable().apply {
+                cornerRadius = ctx.dp(6f).toFloat()
+                setColor(tone)
+            }
+            box.setOnClickListener {
+                selectedDay = if (n == 0) "$key：这天没有做题" else {
+                    val acc = row?.get(1)!!.toDouble() / n
+                    "$key：做了 $n 题，正确率 ${Stats.percent(acc)}"
+                }
+                nav.refresh()
+            }
+            rowView.addView(box, LinearLayout.LayoutParams(0, ctx.dp(34f), 1f).apply {
+                setMargins(ctx.dp(1.5f), ctx.dp(1.5f), ctx.dp(1.5f), ctx.dp(1.5f))
+            })
+            col++
+            if (col == 7) {
+                grid.addView(rowView)
+                rowView = Ui.row(ctx)
+                col = 0
+            }
+        }
+        if (col > 0) {
+            while (col < 7) {
+                rowView.addView(View(ctx), LinearLayout.LayoutParams(0, ctx.dp(34f), 1f))
+                col++
+            }
+            grid.addView(rowView)
+        }
+        body.addView(grid)
+
+        val detail = Ui.text(
+            ctx,
+            selectedDay.ifEmpty {
+                val total = byDay.filterKeys { it.startsWith("%04d-%02d".format(calYear, calMonth + 1)) }.values.sumOf { it[0] }
+                "本月共 $total 题 · 点日期看当天正确率"
+            },
+            12f, C.text2(ctx)
+        ).apply { setPadding(0, ctx.dp(8f), 0, 0) }
+        body.addView(detail)
+        return card
+    }
+
+    private fun blend(a: Int, b: Int, t: Float): Int {
+        val r = (android.graphics.Color.red(a) * (1 - t) + android.graphics.Color.red(b) * t).toInt()
+        val g = (android.graphics.Color.green(a) * (1 - t) + android.graphics.Color.green(b) * t).toInt()
+        val bl = (android.graphics.Color.blue(a) * (1 - t) + android.graphics.Color.blue(b) * t).toInt()
+        return android.graphics.Color.rgb(r, g, bl)
+    }
+
+    /** 分类完整路径：一级 / 二级 / 三级 */
+    private fun catPath(cat: com.quizhub.app.data.Category): String {
+        val parts = ArrayList<String>()
+        var cur: com.quizhub.app.data.Category? = cat
+        var guard = 0
+        while (cur != null && guard < 5) {
+            parts.add(0, cur.name)
+            cur = if (cur.parentId == 0L) null else Model.listCategories().firstOrNull { it.id == cur.parentId }
+            guard++
+        }
+        return parts.joinToString(" / ")
+    }
+
+    private fun toneOf(ctx: Context, acc: Double): Int = when {
+        acc < 0.6 -> C.error(ctx)
+        acc < 0.8 -> C.warn(ctx)
+        else -> C.success(ctx)
     }
 
     private fun cell(ctx: Context, value: String, label: String): View {

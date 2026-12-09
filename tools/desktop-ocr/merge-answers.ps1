@@ -23,6 +23,7 @@ $lines = Get-Content $Answers -Encoding UTF8
 
 $secRe = [regex]'^##\s+\*{0,2}(.+?)\*{0,2}\s*$'
 $rangeRe = [regex]'^\s*(\d{1,3})\s*[—\-~至一]\s*(\d{1,3})\s*[:：]?\s*([A-Ha-h]{1,20})\s*$'
+$singleRe = [regex]'^\s*(\d{1,3})\s*[.、：:]?\s*[\s\u3000]+([A-Ha-h])\s*$'
 
 $sections = [ordered]@{}
 $cur = $null
@@ -36,6 +37,13 @@ foreach ($raw in $lines) {
         $cur = $name
         if (-not $sections.Contains($cur)) { $sections[$cur] = @{} }
         continue
+    }
+    if ($null -ne $cur) {
+        $sm = $singleRe.Match($l)
+        if ($sm.Success) {
+            $sections[$cur][[int]$sm.Groups[1].Value] = $sm.Groups[2].Value.ToUpper()
+            continue
+        }
     }
     $m = $rangeRe.Match($l)
     if ($m.Success -and $null -ne $cur) {

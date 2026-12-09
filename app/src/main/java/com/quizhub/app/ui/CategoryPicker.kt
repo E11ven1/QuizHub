@@ -95,4 +95,94 @@ object CategoryPicker {
             }
         }
     }
-}
+
+    /** 三级选择（导入用）：一级 → 二级 → 三级，每级都可以「不设」。 */
+    fun pickThreeLevel(
+        ctx: Context,
+        topId: Long,
+        subId: Long,
+        thirdId: Long,
+        onPick: (top: Long, sub: Long, third: Long) -> Unit
+    ) {
+        val tops = Model.listTopCategories()
+        val labels = ArrayList<String>()
+        labels.add("不分类")
+        tops.forEach { labels.add(it.name) }
+        labels.add("＋ 新建一级")
+        Ui.choose(ctx, "一级分类", labels) { i ->
+            when {
+                i == 0 -> onPick(0, 0, 0)
+                i == labels.size - 1 -> Ui.input(ctx, "新建一级分类", "分类名称") { name ->
+                    if (name.isNotBlank()) onPick(Model.addCategory(name), 0, 0)
+                }
+                else -> pickSub3(ctx, tops[i - 1]) { sub -> onPick(tops[i - 1].id, sub, 0) }
+            }
+        }
+    }
+
+    private fun pickSub3(ctx: Context, top: Category, onPick: (Long) -> Unit) {
+        val subs = Model.listSubCategories(top.id)
+        val labels = ArrayList<String>()
+        labels.add("（不设二级，直接归到「${top.name}」）")
+        subs.forEach { labels.add(it.name) }
+        labels.add("＋ 新建二级")
+        Ui.choose(ctx, "二级分类", labels) { i ->
+            when {
+                i == 0 -> onPick(0)
+                i == labels.size - 1 -> Ui.input(ctx, "新建二级分类", "分类名称") { name ->
+                    if (name.isNotBlank()) onPick(Model.addCategory(name, top.id))
+                }
+                else -> pickThird(ctx, top, subs[i - 1], onPick)
+            }
+        }
+    }
+
+    private fun pickThird(ctx: Context, top: Category, sub: Category, onPick: (Long) -> Unit) {
+        val thirds = Model.listSubCategories(sub.id)
+        val labels = ArrayList<String>()
+        labels.add("（不设三级，直接归到「${sub.name}」）")
+        thirds.forEach { labels.add(it.name) }
+        labels.add("＋ 新建三级")
+        Ui.choose(ctx, "三级分类", labels) { i ->
+            when {
+                i == 0 -> onPick(sub.id)
+                i == labels.size - 1 -> Ui.input(ctx, "新建三级分类", "分类名称") { name ->
+                    if (name.isNotBlank()) onPick(Model.addCategory(name, sub.id))
+                }
+                else -> onPick(thirds[i - 1].id)
+            }
+        }
+    }
+
+    /** 从零建一个分类（一级/二级/三级均可），用于「全部」页面上的 ＋ 按钮。 */
+    fun create(ctx: Context, onDone: () -> Unit = {}) {
+        Ui.choose(ctx, "新建分类", listOf("一级分类", "二级分类", "三级分类")) { i ->
+            when (i) {
+                0 -> Ui.input(ctx, "新建一级分类", "分类名称") { name ->
+                    if (name.isNotBlank()) { Model.addCategory(name); onDone() }
+                }
+                1 -> {
+                    val tops = Model.listTopCategories()
+                    if (tops.isEmpty()) { Ui.toast(ctx, "先建一个一级分类"); return@choose }
+                    Ui.choose(ctx, "放在哪个一级分类下", tops.map { it.name }) { k ->
+                        Ui.input(ctx, "新建二级分类", "分类名称") { name ->
+                            if (name.isNotBlank()) { Model.addCategory(name, tops[k].id); onDone() }
+                        }
+                    }
+                }
+                else -> {
+                    val tops = Model.listTopCategories()
+                    if (tops.isEmpty()) { Ui.toast(ctx, "先建一个一级分类"); return@choose }
+                    Ui.choose(ctx, "选一级分类", tops.map { it.name }) { k ->
+                        val subs = Model.listSubCategories(tops[k].id)
+                        if (subs.isEmpty()) { Ui.toast(ctx, "先给「${tops[k].name}」建二级分类"); return@choose }
+                        Ui.choose(ctx, "选二级分类", subs.map { it.name }) { m ->
+                            Ui.input(ctx, "新建三级分类", "分类名称") { name ->
+                                if (name.isNotBlank()) { Model.addCategory(name, subs[m].id); onDone() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }}
