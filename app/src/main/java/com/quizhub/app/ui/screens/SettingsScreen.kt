@@ -124,6 +124,23 @@ class SettingsScreen(nav: Nav) : Screen(nav) {
         })
         body.addView(practiceCard)
 
+        // 复习/显示选项
+        body.addView(Ui.sectionHeader(ctx, "题目显示"))
+        val displayCard = Ui.card(ctx, 14)
+        val dc = displayCard.getChildAt(0) as LinearLayout
+        dc.addView(settingRow(
+            ctx, "自动拆分图形选项",
+            if (com.quizhub.app.data.Model.splitOptionImages) "已开启：一张图含四个选项时切成 A/B/C/D 四张小图"
+            else "关闭（推荐）：选项只显示 A/B/C/D 字母，图形看题干大图"
+        ) {
+            com.quizhub.app.data.Model.putSetting(
+                com.quizhub.app.data.Model.KEY_SPLIT_OPTIONS,
+                if (com.quizhub.app.data.Model.splitOptionImages) "0" else "1"
+            )
+            nav.refresh()
+        })
+        body.addView(displayCard)
+
         body.addView(Ui.sectionHeader(ctx, "数据"))
         val dataCard = Ui.card(ctx, 14)
         val db = dataCard.getChildAt(0) as LinearLayout

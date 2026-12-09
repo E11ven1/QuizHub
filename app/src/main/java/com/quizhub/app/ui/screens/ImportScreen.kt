@@ -554,6 +554,7 @@ class ImportScreen(nav: Nav) : Screen(nav) {
         if (refs.isEmpty()) return book
         val map = com.quizhub.app.ui.Images.resolveAll(ctx, refs)
         val withLocal = com.quizhub.app.data.MarkdownBank.applyLocalImages(book, map)
+        if (!com.quizhub.app.data.Model.splitOptionImages) return withLocal
         return withLocal.copy(groups = withLocal.groups.map { g ->
             g.copy(questions = g.questions.map { q ->
                 val figure = q.options.isNotEmpty() && q.options.all { it.trim().startsWith("（见图") }

@@ -15,6 +15,8 @@ object Model {
     const val KEY_EXIT_N = "wrong_exit_n"
     const val KEY_THEME = "theme"
     const val KEY_TIMEOUT_MIN = "avg_timeout_min"
+    /** 图形题：是否把「一张图含四个选项」自动拆成 A/B/C/D 四张图（默认关闭，只显示字母） */
+    const val KEY_SPLIT_OPTIONS = "split_option_images"
 
     fun setting(key: String, def: String): String {
         Db.db.rawQuery("SELECT value FROM setting WHERE key=?", arrayOf(key)).use { c ->
@@ -43,6 +45,7 @@ object Model {
     val nPerBatch: Int get() = settingInt(KEY_N, 10).coerceIn(1, 200)
     val exitN: Int get() = settingInt(KEY_EXIT_N, 0).coerceAtLeast(0)
     val answerMode: String get() = setting(KEY_MODE, Rules.MODE_GROUP)
+    val splitOptionImages: Boolean get() = settingInt(KEY_SPLIT_OPTIONS, 0) == 1
     val theme: String get() = setting(KEY_THEME, "system")
 
     /** 练习时是否乱序出题 */
