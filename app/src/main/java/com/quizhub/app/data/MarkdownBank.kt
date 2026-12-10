@@ -45,6 +45,8 @@ object MarkdownBank {
         val answerBySection = LinkedHashMap<String, MutableMap<Int, Char>>()
         val globalAnswers = LinkedHashMap<Int, Char>()
         var answerSection: MutableMap<Int, Char>? = null
+        // 文末「# 第二部分 参考答案」：按 ## 标题分块，标题与题目分组同名，一一对应
+        var answerMode = false
         // 材料：`材料`/`【材料】` 开头的一段，后续所有题共用，直到下一个材料或下一组
         var materialText = ""
         var materialImages = ArrayList<String>()
@@ -130,7 +132,12 @@ object MarkdownBank {
             val line = raw.replace("\uFEFF", "").trim()
             if (line.isEmpty()) continue
             if (line.startsWith("# ") && !line.startsWith("## ")) {
-                // 书籍标题，忽略（用文件名当题库名）
+                // 书籍标题忽略；「参考答案」开始进入答案区
+                if (line.contains("答案")) {
+                    flushGroup()
+                    answerMode = true
+                    answerSection = null
+                }
                 continue
             }
             if (line.startsWith("## ")) {
@@ -140,6 +147,13 @@ object MarkdownBank {
                     continue
                 }
                 inToc = false
+                if (answerMode) {
+                    flushGroup()
+                    val map = LinkedHashMap<Int, Char>()
+                    answerBySection[name] = map
+                    answerSection = map
+                    continue
+                }
                 if (name.contains("答案")) {
                     // 答案区开始：后面按 1—5 ABCDE / 1.A 2.B 解析，不再当题目
                     flushGroup()
