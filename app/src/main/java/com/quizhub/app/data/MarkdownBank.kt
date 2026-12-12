@@ -50,6 +50,7 @@ object MarkdownBank {
         // 材料：`材料`/`【材料】` 开头的一段，后续所有题共用，直到下一个材料或下一组
         var materialText = ""
         var materialImages = ArrayList<String>()
+        var pendingMaterial = ArrayList<String>()   // 紧挨在题目前面的图片 = 这题的材料图
         var inMaterial = false
 
         fun recordAnswers(line: String, target: MutableMap<Int, Char>) {
@@ -128,7 +129,8 @@ object MarkdownBank {
             quests = ArrayList()
         }
 
-        for (raw in lines) {
+        for (li in lines.indices) {
+            val raw = lines[li]
             val line = raw.replace("\uFEFF", "").trim()
             if (line.isEmpty()) continue
             if (line.startsWith("# ") && !line.startsWith("## ")) {
@@ -178,18 +180,28 @@ object MarkdownBank {
                 continue
             }
 
-            // 独占一行的图片
-            IMG_LINE.find(line)?.let { m ->
-                val src = m.groupValues[2]
-                if (options.isNotEmpty()) {
+            // 独占一行的图片：看下一行是不是新题，是 → 这是下一题的材料图（资料分析常见）
+            val imgOnly = IMG_LINE.find(line)
+            if (imgOnly != null) {
+                val src = imgOnly.groupValues[2]
+                var next = ""
+                var k = li + 1
+                while (k < lines.size) {
+                    val nx = lines[k].trim()
+                    if (nx.isNotEmpty()) { next = nx; break }
+                    k++
+                }
+                val nextIsQuestion = Q_MD.find(next) != null || Q_PLAIN.find(next) != null
+                if (nextIsQuestion) {
+                    pendingMaterial.add(src)
+                } else if (options.isNotEmpty()) {
                     val idx = options.size - 1
                     if (idx < optionImages.size) optionImages[idx] = src
                 } else if (started) {
                     if (qImage.isBlank()) qImage = src else qImage = qImage + "|" + src
                 }
-                return@let
+                continue
             }
-            if (IMG_LINE.matches(line)) continue
 
             // 材料标记：短行且以「材料」开头，开始收集材料正文，直到下一题/下一组
             if (!inMaterial && MATERIAL.find(line) != null) {
@@ -221,6 +233,8 @@ object MarkdownBank {
             if (qm != null) {
                 flushQuestion()
                 started = true
+                materialImages = ArrayList(pendingMaterial)
+                pendingMaterial = ArrayList()
                 val rest = qm.groupValues[2].trim()
                 if (rest.isNotEmpty()) stem.add(stripImages(rest))
                 continue

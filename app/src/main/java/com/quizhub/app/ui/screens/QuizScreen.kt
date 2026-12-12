@@ -149,6 +149,30 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
         materialContent = matInner
         matScroll.addView(matInner)
         matBox.addView(matScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(190f)))
+
+        // 中间的可拖动分割条：上下拖动调整材料/题目各占多少高度
+        val handle = View(ctx)
+        handle.setBackgroundColor(C.border(ctx))
+        matBox.addView(handle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(6f)).apply {
+            topMargin = ctx.dp(4f)
+        })
+        handle.setOnTouchListener(object : View.OnTouchListener {
+            private var lastY = 0f
+            override fun onTouch(v: View, e: android.view.MotionEvent): Boolean {
+                when (e.action) {
+                    android.view.MotionEvent.ACTION_DOWN -> { lastY = e.rawY; return true }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        val dy = e.rawY - lastY
+                        lastY = e.rawY
+                        val lp = matScroll.layoutParams as LinearLayout.LayoutParams
+                        lp.height = (lp.height + dy.toInt()).coerceIn(ctx.dp(120f), ctx.dp(620f))
+                        matScroll.layoutParams = lp
+                        return true
+                    }
+                }
+                return false
+            }
+        })
         page.addView(matBox)
 
         // 题目区 + 草算层：草算打开时手指画线，题目照样可见
@@ -804,6 +828,17 @@ class QuizScreen(nav: Nav, private val sessionId: Long) : Screen(nav) {
         wrap.addView(inner, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp((rows * 44).coerceAtMost(320).toFloat())
         ))
+
+        val unanswered = questions.count { answers[it.id] == null }
+        val summary = Ui.text(
+            ctx,
+            "已答 ${questions.size - unanswered}/${questions.size} 题" +
+                if (unanswered > 0) " · 未作答 $unanswered 题（灰色，点题号可跳转）" else " · 全部作答",
+            12f,
+            if (unanswered > 0) C.warn(ctx) else C.success(ctx)
+        )
+        summary.setPadding(0, ctx.dp(8f), 0, 0)
+        wrap.addView(summary)
 
         val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
             .setTitle("答题卡")

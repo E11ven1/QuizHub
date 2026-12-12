@@ -27,6 +27,8 @@ class StatsScreen(nav: Nav) : Screen(nav) {
     private var exam = false
     /** 统计天数（近 N 天），可在页面上切换 */
     private var rangeDays = 7
+    private var filterYear = 0
+    private var filterMonth = 0
     private var calYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
     private var calMonth = java.util.Calendar.getInstance().get(java.util.Calendar.MONTH)
     private var selectedDay = ""
@@ -51,7 +53,35 @@ class StatsScreen(nav: Nav) : Screen(nav) {
             }
         )
 
-        val attempts = Model.allAttempts()
+        val allAttempts = Model.allAttempts()
+        val attempts = allAttempts.filter { a ->
+            val cal = java.util.Calendar.getInstance().apply { timeInMillis = a.at }
+            val y = cal.get(java.util.Calendar.YEAR)
+            val m = cal.get(java.util.Calendar.MONTH) + 1
+            (filterYear == 0 || y == filterYear) && (filterMonth == 0 || m == filterMonth)
+        }
+        // 时间筛选
+        val filterRow = Ui.row(ctx)
+        val years = allAttempts.map {
+            java.util.Calendar.getInstance().apply { timeInMillis = it.at }.get(java.util.Calendar.YEAR)
+        }.distinct().sortedDescending()
+        filterRow.addView(Ui.chip(ctx, if (filterYear == 0) "全部年份" else "${filterYear} 年", filterYear != 0) {
+            val items = listOf("全部年份") + years.map { "${it} 年" }
+            Ui.choose(ctx, "选择年份", items) { i ->
+                filterYear = if (i == 0) 0 else years[i - 1]
+                filterMonth = 0
+                nav.refresh()
+            }
+        })
+        filterRow.addView(Ui.chip(ctx, if (filterMonth == 0) "全部月份" else "${filterMonth} 月", filterMonth != 0) {
+            val items = listOf("全部月份") + (1..12).map { "${it} 月" }
+            Ui.choose(ctx, "选择月份", items) { i ->
+                filterMonth = if (i == 0) 0 else i
+                nav.refresh()
+            }
+        })
+        body.addView(filterRow)
+
         val summary = Stats.summarize(attempts, exam)
         val avg = Stats.avgMs(attempts, Model.avgThresholdMs)
         val daily = Stats.daily(attempts, rangeDays)

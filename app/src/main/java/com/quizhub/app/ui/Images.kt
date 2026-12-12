@@ -50,6 +50,20 @@ object Images {
     fun download(ctx: Context, url: String): String? {
         if (url.isBlank()) return null
         if (!url.startsWith("http", ignoreCase = true)) return null
+        var lastErr: Exception? = null
+        for (attempt in 0 until 3) {
+            try {
+                val r = downloadOnce(url, ctx)
+                if (r != null) return r
+            } catch (e: Exception) {
+                lastErr = e
+            }
+            try { Thread.sleep(400L * (attempt + 1)) } catch (e: InterruptedException) { }
+        }
+        return null
+    }
+
+    private fun downloadOnce(url: String, ctx: Context): String? {
         return try {
             val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
             conn.connectTimeout = 15000
